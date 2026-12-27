@@ -1,0 +1,1347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CT-GhostScout | Connecticut Decay & Visibility Engine</title>
+  <link
+    id="leaflet-css"
+    rel="stylesheet"
+    href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"
+    onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.min.css';"
+  />
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #131a22;
+      --panel-2: #1a2430;
+      --border: #283646;
+      --text: #e6edf3;
+      --muted: #8b9bb0;
+      --unlisted: #10b981;
+      --low: #f59e0b;
+      --known: #c084fc;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; width: 100%; overflow: hidden; background: var(--bg); color: var(--text); }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      display: grid;
+      grid-template-columns: 380px minmax(0, 1fr);
+      height: 100vh;
+    }
+    #sidebar {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      min-height: 0;
+      z-index: 1000;
+    }
+    .header { padding: 14px 16px; border-bottom: 1px solid var(--border); background: #0e141b; }
+    .header h1 { font-size: 16px; letter-spacing: 0.4px; display: flex; align-items: center; justify-content: space-between; }
+    .header p { font-size: 11px; color: var(--muted); margin-top: 4px; }
+    .controls { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+    .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); font-weight: 600; }
+    button, select {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button:hover, select:hover { border-color: var(--accent); }
+    .btn-primary { background: #0284c7; border-color: #38bdf8; font-weight: 600; width: 100%; padding: 8px; }
+    .btn-primary:hover { background: #0369a1; }
+    .pill { padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--border); background: #101720; }
+    .pill.active { border-color: var(--accent); background: #16283a; }
+    .pill[data-vis="UNLISTED"].active { border-color: var(--unlisted); color: #6ee7b7; background: rgba(16,185,129,0.14); }
+    .pill[data-vis="LOW_MENTION"].active { border-color: var(--low); color: #fcd34d; background: rgba(245,158,11,0.14); }
+    .pill[data-vis="KNOWN"].active { border-color: var(--known); color: #e9d5ff; background: rgba(192,132,252,0.16); }
+
+    #candidate-list { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+    .card { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; cursor: pointer; }
+    .card:hover, .card.selected { border-color: var(--accent); }
+    .card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .score-box { font-size: 12px; font-weight: 700; padding: 2px 7px; border-radius: 5px; background: #0d131a; border: 1px solid var(--border); }
+    .badge { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px; letter-spacing: 0.4px; }
+    .badge.UNLISTED { background: rgba(16,185,129,0.18); color: #6ee7b7; border: 1px solid var(--unlisted); }
+    .badge.LOW_MENTION { background: rgba(245,158,11,0.18); color: #fcd34d; border: 1px solid var(--low); }
+    .badge.KNOWN { background: rgba(192,132,252,0.20); color: #e9d5ff; border: 1px solid var(--known); }
+    .card h3 { font-size: 13px; margin-top: 6px; line-height: 1.3; }
+    .card .sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
+    .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+    .tag { font-size: 10px; padding: 1px 6px; border-radius: 4px; background: #0d131a; border: 1px solid var(--border); color: #cbd5e1; }
+    .reject { background: rgba(244,63,94,0.10); border: 1px solid #f43f5e; border-radius: 6px; padding: 8px 10px; font-size: 11px; margin-bottom: 8px; }
+    .reject ul { margin: 4px 0 0 16px; }
+    .reject.ok { background: rgba(16,185,129,0.10); border-color: var(--unlisted); }
+
+    #dossier { border-top: 1px solid var(--border); background: #0e141c; padding: 12px 16px; max-height: 44vh; overflow-y: auto; display: none; }
+    #dossier.open { display: block; }
+    #dossier h2 { font-size: 14px; margin-bottom: 4px; }
+    .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0; font-size: 11px; }
+    .meta-item { background: var(--panel); padding: 6px 8px; border-radius: 5px; border: 1px solid var(--border); }
+    .meta-item span { display: block; color: var(--muted); font-size: 10px; }
+    .signal-list { margin: 6px 0 10px 16px; font-size: 11px; color: #cbd5e1; line-height: 1.45; }
+    .recon-links { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+    .recon-links a {
+      text-align: center; text-decoration: none; background: var(--panel-2); color: var(--accent);
+      border: 1px solid var(--border); padding: 6px 8px; border-radius: 6px; font-size: 11px; font-weight: 600;
+    }
+    .recon-links a:hover { border-color: var(--accent); background: #16283a; }
+
+    #map-wrap { position: relative; height: 100vh; width: 100%; min-width: 0; min-height: 0; }
+    #map { position: absolute; inset: 0; height: 100%; width: 100%; background: #0d1520; }
+    #boot-banner {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 950;
+      background: rgba(19, 26, 34, 0.96);
+      border: 1px solid #38bdf8;
+      border-radius: 10px;
+      padding: 18px 22px;
+      max-width: 460px;
+      text-align: center;
+      font-size: 13px;
+      line-height: 1.5;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.6);
+    }
+    #boot-banner code { background: #0b0f14; padding: 2px 6px; border-radius: 4px; color: #38bdf8; }
+    .map-hud {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      z-index: 900;
+      background: rgba(19, 26, 34, 0.94);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      width: 290px;
+      backdrop-filter: blur(6px);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .status-bar { font-size: 11px; color: var(--muted); line-height: 1.35; }
+  </style>
+</head>
+<body>
+  <aside id="sidebar">
+    <div class="header">
+      <h1>
+        <span>CT-GHOSTSCOUT</span>
+        <span style="font-size:11px;color:var(--accent);">CT ECO + DATA.CT.GOV</span>
+      </h1>
+      <p>Decoupled Decay Scoring + Visibility Labeling (Drop .geojson anywhere)</p>
+    </div>
+
+    <div class="controls">
+      <div class="row" style="justify-content:space-between;">
+        <span class="label">Jump to CT Corridor</span>
+        <select id="corridor-select">
+          <option value="41.310,-72.912,14">New Haven / Quinnipiac</option>
+          <option value="41.554,-73.040,14">Waterbury / Naugatuck Valley</option>
+          <option value="41.344,-73.079,15">Ansonia / Derby Brass Belt</option>
+          <option value="41.186,-73.182,14">Bridgeport Industrial Corridor</option>
+          <option value="41.515,-72.072,14">Norwich / Thames River</option>
+          <option value="41.402,-73.289,15">Newtown (Fairfield Hills)</option>
+          <option value="41.303,-72.132,16">Waterford (Seaside Benchmark)</option>
+        </select>
+      </div>
+
+      <button id="btn-live-scan" class="btn-primary">
+        Scan Current Map View (CAMA + DEEP + OSM)
+      </button>
+
+      <div>
+        <div class="row" style="justify-content:space-between;margin-bottom:4px;">
+          <span class="label">Visibility Tier Filter</span>
+          <span id="count-label" class="status-bar">0 shown</span>
+        </div>
+        <div class="row" id="vis-filters">
+          <button class="pill active" data-vis="ALL">All</button>
+          <button class="pill" data-vis="UNLISTED">Unlisted</button>
+          <button class="pill" data-vis="LOW_MENTION">Low-Profile</button>
+          <button class="pill" data-vis="KNOWN">Known Spots</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="row" style="justify-content:space-between;">
+          <span class="label">Min Decay Score</span>
+          <span id="min-score-val" class="status-bar">40+</span>
+        </div>
+        <input type="range" id="score-slider" min="0" max="100" value="40" />
+      </div>
+
+      <div class="row" style="justify-content:space-between;">
+        <span class="label">Min Building Size</span>
+        <select id="size-select">
+          <option value="5000">5,000+ sq ft</option>
+          <option value="10000" selected>10,000+ sq ft</option>
+          <option value="25000">25,000+ sq ft</option>
+          <option value="50000">50,000+ sq ft (big industrial)</option>
+          <option value="100000">100,000+ sq ft</option>
+        </select>
+      </div>
+      <label class="row status-bar" style="cursor:pointer;">
+        <input type="checkbox" id="deep-toggle" /> Show raw CT DEEP cleanup pins (noisy, mostly gas-station tanks)
+      </label>
+      <div class="status-bar">Tip: click any building on the map to see why it is or isn't listed.
+      </div>
+    </div>
+
+    <div id="candidate-list"></div>
+    <div id="dossier"></div>
+  </aside>
+
+  <main id="map-wrap">
+    <div id="boot-banner">
+      <strong>Map engine has not started yet.</strong><br /><br />
+      If you pressed Spacebar in macOS Finder (Quick Look) or opened a sandboxed editor preview, JavaScript is disabled.<br /><br />
+      Open <code>index.html</code> directly in Chrome/Safari, or run:<br />
+      <code>python3 -m http.server 8000</code> and visit <code>http://localhost:8000</code>
+    </div>
+    <div id="map"></div>
+    <div class="map-hud">
+      <span class="label">Base Layer (CT ECO + Satellite Fallback)</span>
+      <select id="base-select">
+        <option value="ortho2023">2023 CT ECO 3-Inch Spring Ortho</option>
+        <option value="esri">Esri World Satellite (Fast Panning)</option>
+        <option value="ortho2012">2012 CT ECO 1-Foot Spring Ortho</option>
+        <option value="dark">Carto Dark Tactical Vector</option>
+      </select>
+
+      <span class="label">Time-Machine / Canopy Overlay</span>
+      <select id="overlay-select">
+        <option value="none">None</option>
+        <option value="hillshade2023">2023 Statewide LiDAR Bare-Earth Hillshade</option>
+        <option value="aerial1934">1934 Fairchild Statewide Historic Aerial</option>
+        <option value="ortho2012_over">2012 Ortho Comparison Wipe</option>
+      </select>
+
+      <div>
+        <div class="row" style="justify-content:space-between;">
+          <span class="label">Overlay Opacity</span>
+          <span id="opacity-val" class="status-bar">65%</span>
+        </div>
+        <input type="range" id="opacity-slider" min="0" max="100" value="65" />
+      </div>
+      <div id="hud-status" class="status-bar">Booting map engine...</div>
+    </div>
+  </main>
+
+  <script src="candidates_data.js" onerror="window.__noLocalBundle=true"></script>
+  <script>
+    const bootBanner = document.getElementById("boot-banner");
+    const hudStatus = document.getElementById("hud-status");
+    bootBanner.innerHTML = "<strong>Loading Leaflet geospatial engine...</strong>";
+
+    window.addEventListener("error", function (e) {
+      if (e && e.message) {
+        hudStatus.textContent = "Runtime notice: " + e.message;
+      }
+    });
+
+    const LEAFLET_CDNS = [
+      "https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js",
+      "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.min.js",
+      "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    ];
+
+    function loadLeafletSequential(idx) {
+      if (window.L) {
+        startApp();
+        return;
+      }
+      if (idx >= LEAFLET_CDNS.length) {
+        bootBanner.style.borderColor = "#ef4444";
+        bootBanner.innerHTML =
+          "<strong>Could not reach Leaflet CDNs (cdnjs / jsDelivr / unpkg).</strong><br/><br/>" +
+          "Check your internet connection or disable strict script blockers for this tab, then refresh.";
+        hudStatus.textContent = "Error: External CDN scripts blocked.";
+        return;
+      }
+      const s = document.createElement("script");
+      s.src = LEAFLET_CDNS[idx];
+      s.onload = () => (window.L ? startApp() : loadLeafletSequential(idx + 1));
+      s.onerror = () => loadLeafletSequential(idx + 1);
+      document.body.appendChild(s);
+    }
+
+    const KNOWN_CT_BENCHMARKS = [
+      { name: "English Station Power Plant", town: "New Haven", lat: 41.3039, lon: -72.9044, radius_m: 380, note: "High-Profile New Haven Industrial Landmark" },
+      { name: "Holy Land USA", town: "Waterbury", lat: 41.5473, lon: -73.0302, radius_m: 400, note: "Classic CT Urbex / Wikipedia / Atlas Obscura" },
+      { name: "Seaside Sanatorium", town: "Waterford", lat: 41.3022, lon: -72.1319, radius_m: 400, note: "r/AbandonedPorn / DamnedCT / State Park Ruins" },
+      { name: "Fairfield Hills State Hospital Campus", town: "Newtown", lat: 41.4015, lon: -73.2895, radius_m: 750, note: "Widely Documented CT Asylum Campus" },
+      { name: "Norwich State Hospital Remnants", town: "Preston", lat: 41.4886, lon: -72.0672, radius_m: 650, note: "Classic New England Urbex" },
+      { name: "Remington Arms Munitions Complex", town: "Bridgeport", lat: 41.1924, lon: -73.1751, radius_m: 450, note: "r/urbex / YouTube Industrial Explorations" },
+      { name: "Palace & Majestic Theatres", town: "Bridgeport", lat: 41.1806, lon: -73.1908, radius_m: 220, note: "Widely Photographed Historic Theatre" },
+      { name: "Mansfield Training School Cottages", town: "Mansfield", lat: 41.7972, lon: -72.2925, radius_m: 600, note: "DamnedCT / Regional Urbex Forums" },
+      { name: "Ansonia Copper & Brass Complex", town: "Ansonia", lat: 41.3435, lon: -73.0805, radius_m: 450, note: "Naugatuck Valley Industrial Threads" },
+      { name: "Cedarcrest Regional Hospital", town: "Newington", lat: 41.6761, lon: -72.7078, radius_m: 500, note: "Regional Urbex & YouTube" },
+      { name: "Former Hamden Middle School (560 Newhall St)", town: "Hamden", lat: 41.3390, lon: -72.9280, radius_m: 250, note: "Closed 2002 (Newhall contamination) / YouTube / CT news coverage" }
+    ];
+
+    // CAMA condition codes vary by town vendor ('P', 'PR', 'VP', 'F', 'FR', 'DL'...). Match whole codes.
+    function conditionTier(raw) {
+      const c = String(raw || "").toUpperCase().replace(/\s+/g, " ").trim();
+      if (!c) return null;
+      if (["VP", "VERY POOR", "UN", "UNSOUND", "DL", "DILAPIDATED"].includes(c) || /VERY POOR|UNSOUND|DILAPIDATED/.test(c)) return "VERY_POOR";
+      if (["P", "PR", "POOR", "P+", "P-", "F-P", "FAIR-POOR"].includes(c) || /\bPOOR\b/.test(c)) return "POOR";
+      if (["F", "FR", "FA", "FAIR", "F+", "F-"].includes(c) || /\bFAIR\b/.test(c)) return "FAIR";
+      return null;
+    }
+
+    function startApp() {
+      bootBanner.style.display = "none";
+
+      // Dynamic Web-Mercator (EPSG:3857) ImageServer Layer so State Plane (EPSG:6434) CT ECO rasters project cleanly
+      L.CtEcoDynamicImageLayer = L.GridLayer.extend({
+        options: { tileSize: 512, updateWhenIdle: false },
+        initialize: function (serviceUrl, options) {
+          this._serviceUrl = serviceUrl;
+          L.setOptions(this, options);
+        },
+        createTile: function (coords, done) {
+          const tile = document.createElement("img");
+          tile.alt = "";
+          const size = this.getTileSize();
+          const nwPoint = coords.scaleBy(size);
+          const sePoint = nwPoint.add(size);
+          const nw = L.CRS.EPSG3857.project(this._map.unproject(nwPoint, coords.z));
+          const se = L.CRS.EPSG3857.project(this._map.unproject(sePoint, coords.z));
+          const bbox = `${nw.x},${se.y},${se.x},${nw.y}`;
+          tile.onload = () => done(null, tile);
+          tile.onerror = () => done(null, tile);
+          tile.src = `${this._serviceUrl}/exportImage?bbox=${bbox}&bboxSR=3857&imageSR=3857&size=${size.x},${size.y}&format=jpgpng&f=image`;
+          return tile;
+        }
+      });
+
+      const map = L.map("map", { center: [41.310, -72.912], zoom: 14, maxZoom: 21 });
+
+      // Ensure proper container sizing across CSS Grid layouts
+      setTimeout(() => map.invalidateSize(), 120);
+      if (window.ResizeObserver) {
+        new ResizeObserver(() => map.invalidateSize()).observe(document.getElementById("map-wrap"));
+      }
+
+      // Always-on Esri World Satellite safety backdrop underneath CT ECO ortho tiles
+      const satelliteSafetyBase = L.tileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        { maxZoom: 21, zIndex: 1, attribution: "Esri World Imagery" }
+      ).addTo(map);
+
+      const baseLayers = {
+        ortho2023: new L.CtEcoDynamicImageLayer(
+          "https://cteco.uconn.edu/ctraster/rest/services/images/Ortho_2023/ImageServer",
+          { maxZoom: 21, zIndex: 2, attribution: "UConn CT ECO 2023 3-Inch" }
+        ),
+        esri: L.tileLayer(
+          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+          { maxZoom: 21, zIndex: 2, attribution: "Esri Satellite" }
+        ),
+        ortho2012: new L.CtEcoDynamicImageLayer(
+          "https://cteco.uconn.edu/ctraster/rest/services/images/Ortho_2012/ImageServer",
+          { maxZoom: 21, zIndex: 2, attribution: "UConn CT ECO 2012 1-Ft" }
+        ),
+        dark: L.tileLayer(
+          "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+          { maxZoom: 20, zIndex: 2, attribution: "OSM / CARTO" }
+        )
+      };
+      let activeBase = baseLayers.ortho2023.addTo(map);
+
+      const overlayLayers = {
+        hillshade2023: new L.CtEcoDynamicImageLayer(
+          "https://cteco.uconn.edu/ctraster/rest/services/elevation/Hillshade/ImageServer",
+          { opacity: 0.65, maxZoom: 21, zIndex: 4 }
+        ),
+        aerial1934: new L.CtEcoDynamicImageLayer(
+          "https://cteco.uconn.edu/ctraster/rest/services/images/Mosaic_1934_MAGIC/ImageServer",
+          { opacity: 0.65, maxZoom: 20, zIndex: 4 }
+        ),
+        ortho2012_over: new L.CtEcoDynamicImageLayer(
+          "https://cteco.uconn.edu/ctraster/rest/services/images/Ortho_2012/ImageServer",
+          { opacity: 0.65, maxZoom: 21, zIndex: 4 }
+        )
+      };
+      let activeOverlay = null;
+
+      const candidateLayerGroup = L.layerGroup().addTo(map);
+      let allFeatures = [];
+      let visFilter = "ALL";
+      let minScore = 40;
+      let minSqft = 10000;
+      let showRawDeep = false;
+      let selectedId = null;
+      let deepCache = null;
+
+      function haversineM(lat1, lon1, lat2, lon2) {
+        const R = 6371000;
+        const toRad = d => (d * Math.PI) / 180;
+        const dLat = toRad(lat2 - lat1);
+        const dLon = toRad(lon2 - lon1);
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+        return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      }
+
+      function normalizeCtCoords(rawLat, rawLon) {
+        const a = parseFloat(rawLat);
+        const b = parseFloat(rawLon);
+        if (isNaN(a) || isNaN(b)) return null;
+        if (a >= 40.8 && a <= 42.2 && Math.abs(b) >= 71.7 && Math.abs(b) <= 73.8) return [a, -Math.abs(b)];
+        if (b >= 40.8 && b <= 42.2 && Math.abs(a) >= 71.7 && Math.abs(a) <= 73.8) return [b, -Math.abs(a)];
+        return null;
+      }
+
+      function geomCentroid(geom) {
+        const pts = [];
+        (function collect(c) {
+          if (!c) return;
+          if (typeof c[0] === "number") pts.push(c);
+          else c.forEach(collect);
+        })(geom && geom.coordinates);
+        if (!pts.length) return null;
+        const xs = pts.map(p => p[0]);
+        const ys = pts.map(p => p[1]);
+        return [(Math.min(...ys) + Math.max(...ys)) / 2, (Math.min(...xs) + Math.max(...xs)) / 2];
+      }
+
+      function geomBbox(geom) {
+        const pts = [];
+        (function collect(c) {
+          if (!c) return;
+          if (typeof c[0] === "number") pts.push(c);
+          else c.forEach(collect);
+        })(geom && geom.coordinates);
+        if (!pts.length) return null;
+        const xs = pts.map(p => p[0]);
+        const ys = pts.map(p => p[1]);
+        return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+      }
+
+      function tierColor(vis) {
+        if (vis === "KNOWN") return "#c084fc";
+        if (vis === "LOW_MENTION") return "#f59e0b";
+        return "#10b981";
+      }
+
+      const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      const titleCase = s => String(s || "").toLowerCase().replace(/\b([a-z])/g, m => m.toUpperCase());
+      const median = arr => {
+        if (!arr.length) return null;
+        const a = arr.slice().sort((x, y) => x - y);
+        const m = a.length >> 1;
+        return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+      };
+      function getCI(pr, ...names) {
+        const keys = Object.keys(pr || {});
+        for (const nm of names) {
+          const k = keys.find(x => x.toLowerCase() === nm.toLowerCase());
+          if (k && pr[k] != null && pr[k] !== "") return pr[k];
+        }
+        return "";
+      }
+
+      // ---------- Geometry helpers ----------
+      function outerRings(geom) {
+        if (!geom) return [];
+        if (geom.type === "Polygon") return [geom.coordinates[0]];
+        if (geom.type === "MultiPolygon") return geom.coordinates.map(p => p[0]);
+        return [];
+      }
+      function pointInRing(x, y, r) {
+        let inside = false;
+        for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+          const xi = r[i][0], yi = r[i][1], xj = r[j][0], yj = r[j][1];
+          if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+        }
+        return inside;
+      }
+      function pointInGeom(x, y, geom) {
+        return outerRings(geom).some(r => pointInRing(x, y, r));
+      }
+      function inPaddedBbox(lat, lon, bb, pad) {
+        return bb && lon >= bb[0] - pad && lon <= bb[2] + pad && lat >= bb[1] - pad && lat <= bb[3] + pad;
+      }
+      // Pin goes INSIDE the parcel: area centroid of the largest ring, or the middle of the widest
+      // interior span when the centroid falls outside an L/U-shaped lot (the old bbox-center did not).
+      function interiorPoint(geom) {
+        const rings = outerRings(geom);
+        if (!rings.length) return geomCentroid(geom);
+        let best = rings[0], bestA = -1;
+        rings.forEach(r => {
+          let a = 0;
+          for (let i = 0, j = r.length - 1; i < r.length; j = i++) a += r[j][0] * r[i][1] - r[i][0] * r[j][1];
+          if (Math.abs(a) > bestA) { bestA = Math.abs(a); best = r; }
+        });
+        let a2 = 0, cx = 0, cy = 0;
+        for (let i = 0, j = best.length - 1; i < best.length; j = i++) {
+          const cr = best[j][0] * best[i][1] - best[i][0] * best[j][1];
+          a2 += cr;
+          cx += (best[j][0] + best[i][0]) * cr;
+          cy += (best[j][1] + best[i][1]) * cr;
+        }
+        if (a2 !== 0) {
+          cx /= 3 * a2; cy /= 3 * a2;
+          if (pointInRing(cx, cy, best)) return [cy, cx];
+        } else {
+          const c = geomCentroid(geom); cy = c[0]; cx = c[1];
+        }
+        const xs = [];
+        for (let i = 0, j = best.length - 1; i < best.length; j = i++) {
+          const [xi, yi] = best[i], [xj, yj] = best[j];
+          if ((yi > cy) !== (yj > cy)) xs.push(xi + ((cy - yi) * (xj - xi)) / (yj - yi));
+        }
+        xs.sort((p, q) => p - q);
+        let bx = null, bw = -1;
+        for (let k = 0; k + 1 < xs.length; k += 2) {
+          if (xs[k + 1] - xs[k] > bw) { bw = xs[k + 1] - xs[k]; bx = (xs[k] + xs[k + 1]) / 2; }
+        }
+        return bx != null ? [cy, bx] : [best[0][1], best[0][0]];
+      }
+
+      // ---------- Building type classification (from CAMA State_Use_Description; wording varies by town) ----------
+      // Order matters: first match wins ("COMM WHSE" -> Warehouse, "MUN PUB SC" -> School, "JOB SHOP" -> Factory).
+      const USE_CLASSES = [
+        { key: "warehouse", label: "Warehouse", re: /WHSE|WAREHOUSE|STORAGE|DISTRIB/, weight: 9 },
+        { key: "factory", label: "Factory / Mill", re: /MANUF|MFG|FACTORY|\bMILL|INDUSTRIAL|^IND\b|\bIND\b|JOB SHOP|R-D FACIL|FOUNDRY/, weight: 12 },
+        { key: "school", label: "School", re: /SCHOOL|PUB SC|EDUC|COLLEGE|UNIV/, weight: 10 },
+        { key: "hospital", label: "Hospital / Medical", re: /HOSP|NURSING|SANITAR|CONVALES/, weight: 10 },
+        { key: "church", label: "Church", re: /CHURCH|RELIG|WORSHIP|SYNAG|TEMPLE/, weight: 8 },
+        { key: "theater", label: "Theater / Hall", re: /THEAT|CINEMA|\bHALL\b|\bCLUB\b|LODGE|ARMORY/, weight: 8 },
+        { key: "hotel", label: "Hotel / Motel", re: /HOTEL|MOTEL|\bINN\b/, weight: 7 },
+        { key: "utility", label: "Utility / Power", re: /UTIL|POWER|ELEC|PUB WTR|GAS PLANT/, weight: 7 },
+        { key: "municipal", label: "Municipal / Exempt Bldg", re: /\bMUN|MUNICIPAL|GOVT|EXEMPT|\bFIRE\b|POLICE|\bSTATE\b/, weight: 6 },
+        { key: "office", label: "Office Building", re: /OFFICE|OFF BLDG|PROF BLDG|BANK/, weight: 3 },
+        { key: "retail", label: "Commercial Building", re: /STORE|SHOP|RETAIL|COMM|MIXED|NBHD|AUTO|GARAGE|REST/, weight: 3 },
+        { key: "apartments", label: "Apartment Building", re: /APT|APART/, weight: -6 },
+        { key: "residential", label: "House", re: /FAM|RESID|CONDO|DWELL|SINGLE|TWO F|THREE F/, weight: -20 }
+      ];
+      function classifyUse(desc) {
+        const u = String(desc || "").toUpperCase();
+        for (const c of USE_CLASSES) if (c.re.test(u)) return c;
+        return { key: "other", label: "Commercial Building", weight: 2 };
+      }
+      const GOV_OWNER_RE = /\b(CITY OF|TOWN OF|STATE OF|HOUSING AUTH|REDEVELOPMENT|BOARD OF EDUCATION|UNITED STATES)\b|\b(TOWN|CITY) OF$|\bTOWN OF\b/;
+      const CIVIC_KEYS = new Set(["school", "municipal", "church", "hospital", "utility"]);
+      const sizeWord = sq => (sq >= 100000 ? "Massive" : sq >= 50000 ? "Large" : sq >= 20000 ? "Mid-size" : "Small");
+
+      // Numeric condition codes ("7", "9.0", "10") mean different things per town. Calibrate them per town:
+      // a code whose median building $/sq ft is far below the town median is treated as poor.
+      function normCond(c) {
+        const s = String(c ?? "").trim().toUpperCase();
+        return /^\d+(\.0+)?$/.test(s) ? String(parseInt(s, 10)) : s;
+      }
+      function buildTownStats(rows) {
+        const st = { median: rows.length >= 12 ? median(rows.map(r => r.ppsf)) : null, condTier: {} };
+        if (!st.median) return st;
+        const byCond = {};
+        rows.forEach(r => (byCond[r.cond] ||= []).push(r.ppsf));
+        for (const [code, arr] of Object.entries(byCond)) {
+          if (!/^\d+$/.test(code) || arr.length < 3) continue;
+          const ratio = median(arr) / st.median;
+          st.condTier[code] = ratio < 0.25 ? "VERY_POOR" : ratio < 0.55 ? "POOR" : null;
+        }
+        return st;
+      }
+
+      const CAMA_URLS = [
+        "https://services3.arcgis.com/3FL1kr7L4LvwA2Kb/arcgis/rest/services/Connecticut_CAMA_and_Parcel_Layer/FeatureServer/0/query",
+        "https://services3.arcgis.com/3FL1kr7L4LvwA2Kb/ArcGIS/rest/services/Connecticut_CAMA_and_Parcel_Layer_2025/FeatureServer/0/query"
+      ];
+      async function camaFetchAll(baseParams, maxRecords) {
+        for (const url of CAMA_URLS) {
+          try {
+            const out = [];
+            for (let offset = 0; offset < maxRecords; offset += 2000) {
+              const params = new URLSearchParams({ ...baseParams, resultOffset: String(offset), resultRecordCount: "2000" });
+              const r = await fetch(`${url}?${params.toString()}`);
+              if (!r.ok) break;
+              const d = await r.json();
+              if (d.error) break;
+              const chunk = d.features || [];
+              out.push(...chunk);
+              if (chunk.length < 2000) break;
+            }
+            if (out.length) return out;
+          } catch (_) {}
+        }
+        return [];
+      }
+
+      const townStatsCache = {};
+      async function ensureTownStats(towns) {
+        const need = [...new Set(towns)].filter(t => t && !townStatsCache[t]);
+        await Promise.all(need.map(async t => {
+          const feats = await camaFetchAll({
+            where: `UPPER(Town_Name) = '${t.replace(/'/g, "''")}' AND Living_Area > 5000 AND Appraised_Building > 0`,
+            outFields: "Condition,Appraised_Building,Living_Area",
+            returnGeometry: "false",
+            f: "json"
+          }, 6000);
+          townStatsCache[t] = buildTownStats(feats.map(f => f.attributes).map(a => ({ cond: normCond(a.Condition), ppsf: a.Appraised_Building / a.Living_Area })));
+        }));
+      }
+
+      // DEEP case names often carry the business/site name: "HAMDEN MIDDLE SCHOOL LUST" -> "Hamden Middle School"
+      function cleanDeepName(n) {
+        // "MLK School (Former) - PCB Cleanup Log - General" -> "MLK School (Former)"
+        let s = String(n || "").trim().replace(/\s+[-–]\s+(PCB|LUST|UST|Spill|RCRA|Brownfield|Transfer|Property Transfer|Remediation|Cleanup|Inspection)\b.*$/i, "");
+        for (let i = 0; i < 3; i++) {
+          s = s.replace(/\s*[-–,]?\s*(LUST|UST|PCB[\w\s]*|State Remediation|Transfer Act|Property Transfer|Brownfields?[\w\s]*|RCRA[\w\s]*|Spill[\w\s]*|Superfund|Remediation|Inspection|Voluntary[\w\s]*|Significant Environmental Hazard|SEH)\s*$/i, "");
+        }
+        s = s.trim();
+        if (!s || /^\d/.test(s) || s.length < 4) return null;
+        // Gas stations / home-oil / residential tank cases make bad building names
+        if (/\bS\/S\b|GETTY|MOBIL|SHELL|SUNOCO|CITGO|GULF|EXXON|TEXACO|VALERO|SERVICE STATION|GAS STATION|\bGAS\b|FUEL|\bOIL\b|RESIDENCE|\bHOME\b|\bDAM\b|PROPERTY$/i.test(s)) return null;
+        return titleCase(s);
+      }
+      const OWNER_BRAND_RE = /\b(CO|COMPANY|CORP|CORPORATION|INC|MFG|MANUFACTURING|MILLS?|WORKS|BRASS|FOUNDRY|INDUSTRIES)\b/;
+      const OWNER_GENERIC_RE = /^\d|REALTY|PROPERT|HOLDING|INVEST|ASSOC|MANAGEMENT|TRUST|MORTGAGE|PARTNERS|DEVELOPMENT|CAPITAL|GROUP|\bLLC\b|L L C|\bLP\b|STREET|AVENUE|\bST\b|\bAVE\b|BANK|ENTERPRISES/;
+
+      // ---------- Core parcel scorer (used by the scan AND by click-to-inspect) ----------
+      function scoreParcel(pr, geom, ctx) {
+        const town = String(getCI(pr, "Town_Name", "Town", "Municipality") || "CT");
+        const townKey = town.toUpperCase();
+        const address = String(getCI(pr, "Location", "Property_Address", "Address") || "Unnumbered Parcel");
+        const owner = String(getCI(pr, "Owner", "Owner_Name") || "Unknown");
+        const useDesc = String(getCI(pr, "State_Use_Description", "State_Use", "Use_Desc")).trim();
+        const condRaw = String(getCI(pr, "Condition", "Bldg_Condition")).trim();
+        const bldg = parseFloat(getCI(pr, "Appraised_Building", "Assessed_Building")) || 0;
+        const sqftRaw = parseFloat(getCI(pr, "Living_Area")) || parseFloat(getCI(pr, "Effective_Area")) || 0;
+        // 2023 LiDAR building-footprint area inside the lot (only fetched for parcels whose assessor record
+        // shows little/no building). Catches structures the town has written off to $0 / a 320 sq ft stub.
+        const fp = Number(pr.__footprint_sqft) || 0;
+        // Written off: only for older / poor-condition non-utility buildings (newer commercial lots with a $0 building are
+        // usually condo or pad-site splits where the building is billed on another account; tanks at plants aren't buildings)
+        const aybEarly = parseInt(getCI(pr, "AYB", "Year_Built"), 10) || 0;
+        const condEarly = conditionTier(normCond(getCI(pr, "Condition", "Bldg_Condition"))) || ((townStatsCache[townKey] || {}).condTier || {})[normCond(getCI(pr, "Condition", "Bldg_Condition"))];
+        const writtenOff = fp >= 5000 && (bldg < 25000 || (sqftRaw > 0 && sqftRaw < fp * 0.25)) &&
+          classifyUse(useDesc).key !== "utility" && ((aybEarly > 1700 && aybEarly <= 1975) || condEarly === "POOR" || condEarly === "VERY_POOR");
+        const useFootprint = fp >= 5000 && (writtenOff || fp > sqftRaw);
+        const sqft = useFootprint ? Math.round(fp) : (sqftRaw > 0 ? Math.round(sqftRaw) : null);
+        const ayb = parseInt(getCI(pr, "AYB", "Year_Built"), 10) || null;
+        const saleYear = (String(getCI(pr, "Sale_Date")).match(/(18|19|20)\d{2}/) || [])[0];
+
+        const ts = townStatsCache[townKey] || {};
+        const townMed = ts.median || 60;
+        const ppsf = !writtenOff && sqftRaw > 0 && bldg > 0 ? bldg / sqftRaw : null;
+        const use = classifyUse(useDesc);
+        const ncond = normCond(condRaw);
+        let tier = conditionTier(ncond);
+        let tierSrc = "code";
+        if (!tier && ts.condTier && ts.condTier[ncond]) { tier = ts.condTier[ncond]; tierSrc = "calibrated"; }
+
+        const bb = geomBbox(geom);
+        const sigs = [], reasons = [], tags = [];
+        let sc = 0, decay = false;
+
+        // Value per sq ft vs the town median: the most reliable cross-town "the assessor thinks this is a shell" signal
+        if (ppsf != null) {
+          const r = ppsf / townMed;
+          const txt = `Building appraised at $${ppsf.toFixed(1)}/sq ft vs ${titleCase(town)} median $${townMed.toFixed(0)} (${Math.round(r * 100)}%)`;
+          if (r < 0.12) { sc += 30; decay = true; sigs.push(`${txt} (+30)`); tags.push("Near-zero bldg value"); }
+          else if (r < 0.25) { sc += 20; decay = true; sigs.push(`${txt} (+20)`); tags.push("Very low bldg value"); }
+          else if (r < 0.45) { sc += 10; decay = true; sigs.push(`${txt} (+10)`); }
+        }
+        if (writtenOff) {
+          sc += 30; decay = true;
+          sigs.push(`Assessor carries the building at $${Math.round(bldg).toLocaleString()} / ${sqftRaw ? Math.round(sqftRaw).toLocaleString() + " sq ft" : "no area"}, but 2023 LiDAR shows ${Math.round(fp).toLocaleString()} sq ft of building footprint on the lot — written off as worthless (+30)`);
+          tags.push("Written off ($0 bldg)");
+        }
+        if (tier === "VERY_POOR") { sc += 22; decay = true; sigs.push(`CAMA Condition "${condRaw}" = very poor${tierSrc === "calibrated" ? " (calibrated for this town)" : ""} (+22)`); tags.push("Very poor condition"); }
+        else if (tier === "POOR") { sc += 16; decay = true; sigs.push(`CAMA Condition "${condRaw}" = poor${tierSrc === "calibrated" ? " (calibrated for this town)" : ""} (+16)`); tags.push("Poor condition"); }
+        else if (tier === "FAIR") { sc += 5; sigs.push(`CAMA Condition "${condRaw}" = fair (+5)`); }
+
+        if (use.weight) { sc += use.weight; sigs.push(`Use: ${use.label} [${useDesc || "n/a"}] (${use.weight > 0 ? "+" : ""}${use.weight})`); }
+        if (sqft) {
+          const pts = sqft >= 50000 ? 12 : sqft >= 20000 ? 8 : sqft >= 10000 ? 4 : 0;
+          if (pts) { sc += pts; sigs.push(`Building size ${sqft.toLocaleString()} sq ft (+${pts})`); }
+        }
+        if (ayb && ayb > 1700) {
+          const pts = ayb <= 1930 ? 6 : ayb <= 1960 ? 3 : 0;
+          if (pts) { sc += pts; sigs.push(`Built ${ayb} (+${pts})`); }
+        }
+
+        // CT DEEP cases ON the parcel: inside the polygon, same street address, or within ~15m of the lot.
+        // (A 50m bbox pad grabbed the gas station across the street.) LUST = leaking tank cases -> low weight.
+        const addrM = address.toUpperCase().match(/^\s*(\d+)[A-Z]?\s+([A-Z]+)/);
+        const deepHits = (ctx.deep || []).filter(d => {
+          if (!inPaddedBbox(d.lat, d.lon, bb, 0.0008)) return false;
+          if (inPaddedBbox(d.lat, d.lon, bb, 0.00015) && pointInGeom(d.lon, d.lat, geom)) return true;
+          const da = String(d.address || "").toUpperCase();
+          if (addrM && new RegExp(`^\\s*${addrM[1]}\\b[^,]*\\b${addrM[2]}\\b`).test(da)) return true;
+          return false;
+        }).sort((a, b) => Number(/LUST|UST/i.test(a.program)) - Number(/LUST|UST/i.test(b.program)));
+        if (deepHits.length) {
+          const heavy = deepHits.filter(d => !/LUST|UST/i.test(d.program));
+          const open = deepHits.some(d => d.isOpen);
+          const pts = heavy.length ? (open ? 8 : 4) : (open ? 4 : 2);
+          sc += pts;
+          sigs.push(`CT DEEP ${open ? "open" : "closed"} case: ${deepHits[0].name} [${deepHits[0].program}] (+${pts})`);
+          tags.push("Contaminated site");
+        }
+
+        const osmHits = (ctx.osmLifecycle || []).filter(o => inPaddedBbox(o.lat, o.lon, bb, 0.0001) && pointInGeom(o.lon, o.lat, geom));
+        if (osmHits.length) { sc += 15; decay = true; sigs.push(`OpenStreetMap marks it abandoned/disused: ${osmHits[0].name || osmHits[0].kind} (+15)`); tags.push("OSM: abandoned"); }
+
+        const gov = GOV_OWNER_RE.test(owner.toUpperCase());
+        if (gov && !CIVIC_KEYS.has(use.key)) { sc += 8; sigs.push("Government owns a commercial/industrial building (often tax foreclosure or brownfield) (+8)"); }
+
+        // Closed public schools: assessors keep them at "Average" and full value forever, so the only tell is that
+        // no active school in the CT State Dept. of Education directory sits on (or is addressed to) the parcel.
+        // Only district/municipally owned buildings (charter operators often lease or list a different address).
+        if (use.key === "school" && (gov || /SCHOOL DIST|REGIONAL SCHOOL|BOARD OF ED/.test(owner.toUpperCase())) && (sqft || 0) >= 15000 && ctx.schools && ctx.schools.length) {
+          const active = ctx.schools.find(sch =>
+            (sch.lat && inPaddedBbox(sch.lat, sch.lon, bb, 0.0004)) ||
+            (addrM && sch.town === townKey && new RegExp(`^\\s*${addrM[1]}\\b[^,]*\\b${addrM[2]}\\b`).test(sch.address)));
+          if (!active) {
+            sc += 24; decay = true;
+            sigs.push("Public school building, but no active school in the CT Education Directory is on or addressed to this parcel — likely closed (+24)");
+            tags.push("Closed school?");
+          }
+        }
+
+        // Gates (why something is NOT shown)
+        if (!decay) reasons.push(`No decay evidence: condition "${condRaw || "blank"}" isn't poor and building value ${ppsf != null ? `($${ppsf.toFixed(0)}/sq ft)` : ""} is normal for ${titleCase(town)} (median $${townMed.toFixed(0)})`);
+        if (use.key === "residential" && tier !== "VERY_POOR") reasons.push("Ordinary house");
+        if (ctx.minSqft && sqft != null && sqft < ctx.minSqft) reasons.push(`Building smaller than the ${ctx.minSqft.toLocaleString()} sq ft size filter (${sqft.toLocaleString()} sq ft)`);
+
+        // Name: OSM name inside parcel > benchmark > DEEP case name > long-time brand-name owner
+        const center = interiorPoint(geom) || geomCentroid(geom);
+        const [lat, lon] = center;
+        const matchedBm = KNOWN_CT_BENCHMARKS.find(b => haversineM(lat, lon, b.lat, b.lon) <= b.radius_m);
+        let name = null, nameSrc = null;
+        const named = (ctx.osmNamed || []).filter(o => inPaddedBbox(o.lat, o.lon, bb, 0.0001) && pointInGeom(o.lon, o.lat, geom));
+        if (matchedBm) { name = matchedBm.name; nameSrc = "Known benchmark"; }
+        else if (named.length) { name = named[0].name; nameSrc = "OpenStreetMap"; }
+        else if (osmHits.find(o => o.name)) { name = osmHits.find(o => o.name).name; nameSrc = "OpenStreetMap"; }
+        else {
+          const dn = deepHits.map(d => cleanDeepName(d.name)).find(Boolean);
+          if (dn) { name = dn; nameSrc = "CT DEEP case name"; }
+          else if (OWNER_BRAND_RE.test(owner.toUpperCase()) && !OWNER_GENERIC_RE.test(owner.toUpperCase()) && saleYear && +saleYear <= 1995) {
+            name = titleCase(owner); nameSrc = `Owner since ${saleYear}`;
+          }
+        }
+
+        tags.unshift(use.label);
+        if (sqft) tags.splice(1, 0, `${sizeWord(sqft)} · ${Math.round(sqft / 1000)}k sq ft`);
+        if (ayb && ayb > 1700) tags.splice(2, 0, `Built ${ayb}`);
+        if (gov) tags.push(/CITY/.test(owner.toUpperCase()) ? "City-owned" : /STATE/.test(owner.toUpperCase()) ? "State-owned" : "Town-owned");
+
+        const vis = matchedBm ? "KNOWN" : (osmHits.length ? "LOW_MENTION" : "UNLISTED");
+        const visNotes = matchedBm ? [matchedBm.note] : osmHits.length ? ["Tagged abandoned/disused on OpenStreetMap"] : ["Unlisted in CT benchmark catalog"];
+
+        return {
+          keep: reasons.filter(r => !r.startsWith("Building smaller")).length === 0,
+          reasons,
+          properties: {
+            id: `CAMA-${townKey}-${address}-${lat.toFixed(5)}`,
+            kind: "parcel",
+            name, name_source: nameSrc,
+            town: titleCase(town),
+            address,
+            owner,
+            state_use: useDesc || "Improved Parcel",
+            type_key: use.key,
+            type_label: use.label,
+            sqft, ayb,
+            sqft_source: useFootprint ? "2023 LiDAR footprint" : "assessor",
+            ppsf: ppsf != null ? Number(ppsf.toFixed(1)) : null,
+            town_median_ppsf: Number(townMed.toFixed(0)),
+            condition: condRaw || "Unreported",
+            condition_tier: tier,
+            tags,
+            sots_status: "Run ct_harvester.py for SOTS + NIR",
+            decay_score: Math.max(0, Math.min(100, sc)),
+            visibility_status: vis,
+            visibility_notes: visNotes,
+            signals: sigs,
+            lat: Number(lat.toFixed(6)),
+            lon: Number(lon.toFixed(6))
+          }
+        };
+      }
+
+      function buildBenchmarkFeatures() {
+        return KNOWN_CT_BENCHMARKS.map((bm, i) => ({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [bm.lon, bm.lat] },
+          properties: {
+            id: `BM-${i}`,
+            kind: "benchmark",
+            name: bm.name,
+            name_source: "Known benchmark",
+            town: bm.town,
+            address: bm.name,
+            owner: "Known CT Benchmark Landmark",
+            state_use: "Benchmark Ruin / Campus",
+            type_label: "Known Ruin / Campus",
+            tags: ["Known urbex spot"],
+            condition: "Documented Ruin",
+            sots_status: "Benchmark",
+            decay_score: 86,
+            visibility_status: "KNOWN",
+            visibility_notes: [bm.note],
+            signals: ["Seeded Connecticut Urbex Calibration Benchmark"],
+            lat: bm.lat,
+            lon: bm.lon
+          }
+        }));
+      }
+
+      function displayTitle(p) {
+        if (p.name) return p.name;
+        if (p.type_label && p.sqft) return `${sizeWord(p.sqft)} ${p.type_label}`;
+        return p.type_label || p.address || "Unnumbered Parcel";
+      }
+      function tagsHtml(p) {
+        return (p.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join("");
+      }
+
+      let inspectLayer = null;
+
+      function renderCandidates() {
+        candidateLayerGroup.clearLayers();
+        const listEl = document.getElementById("candidate-list");
+        listEl.innerHTML = "";
+
+        const filtered = allFeatures
+          .filter(f => {
+            const p = f.properties;
+            if (p.kind === "deep") return showRawDeep;
+            if (visFilter !== "ALL" && p.visibility_status !== visFilter) return false;
+            if ((p.decay_score || 0) < minScore && p.visibility_status !== "KNOWN") return false;
+            if (p.kind === "parcel" && p.sqft != null && p.sqft < minSqft) return false;
+            return true;
+          })
+          .sort((a, b) => (b.properties.decay_score || 0) - (a.properties.decay_score || 0));
+
+        const listed = filtered.filter(f => f.properties.kind !== "deep");
+        document.getElementById("count-label").textContent = `${listed.length} shown`;
+
+        filtered.forEach(feat => {
+          const p = feat.properties;
+          const onClick = e => { if (e) L.DomEvent.stopPropagation(e); selectCandidate(feat, false); };
+          if (p.kind === "deep") {
+            const m = L.circleMarker([p.lat, p.lon], { radius: 4, color: "#0b0f14", weight: 1, fillColor: "#38bdf8", fillOpacity: 0.8 });
+            m.on("click", onClick);
+            candidateLayerGroup.addLayer(m);
+            return;
+          }
+          const color = tierColor(p.visibility_status);
+          if (feat.geometry && feat.geometry.type !== "Point") {
+            // Thin parcel outline (the whole tax lot, not just the building)
+            const outline = L.geoJSON(feat, { style: { color, weight: selectedId === p.id ? 3 : 1.4, fillColor: color, fillOpacity: selectedId === p.id ? 0.18 : 0.05, dashArray: "4 3" } });
+            outline.on("click", onClick);
+            candidateLayerGroup.addLayer(outline);
+          }
+          const r = p.sqft ? Math.max(6, Math.min(13, 4 + Math.log10(p.sqft) * 1.6)) : 8;
+          const pin = L.circleMarker([p.lat, p.lon], {
+            radius: r, color: selectedId === p.id ? "#ffffff" : "#0b0f14", weight: 2, fillColor: color, fillOpacity: 0.92
+          });
+          pin.bindTooltip(`${esc(displayTitle(p))} · ${p.decay_score}`, { direction: "top", offset: [0, -6] });
+          pin.on("click", onClick);
+          candidateLayerGroup.addLayer(pin);
+
+          const card = document.createElement("div");
+          card.className = "card" + (selectedId === p.id ? " selected" : "");
+          card.innerHTML = `
+            <div class="card-top">
+              <span class="score-box" style="color:${color}">DECAY ${p.decay_score}</span>
+              <span class="badge ${p.visibility_status}">${p.visibility_status.replace("_", " ")}</span>
+            </div>
+            <h3>${esc(displayTitle(p))}</h3>
+            <div class="sub">${esc(p.address || "")} · ${esc(p.town || "CT")}</div>
+            <div class="tags">${tagsHtml(p)}</div>
+          `;
+          card.onclick = () => selectCandidate(feat, true);
+          listEl.appendChild(card);
+        });
+      }
+
+      function dossierHtml(p, rejectReasons) {
+        const svUrl = `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${p.lat},${p.lon}`;
+        const gmapsUrl = `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}`;
+        const obscurityQuery = encodeURIComponent(`"${p.name || p.address}" "${p.town}" ("abandoned" OR "urbex" OR site:reddit.com OR site:urbexology.com)`);
+        const vgsiQuery = encodeURIComponent(`site:gis.vgsi.com "${p.town}" "${p.address}"`);
+        const signalsHtml = (p.signals || []).map(s => `<li>${esc(s)}</li>`).join("");
+        const visNotesHtml = (p.visibility_notes || []).map(n => `<li>${esc(n)}</li>`).join("");
+        const reject = rejectReasons
+          ? (rejectReasons.length
+              ? `<div class="reject"><strong>Not on the map because:</strong><ul>${rejectReasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul></div>`
+              : `<div class="reject ok"><strong>Passes the filters</strong> (score ${p.decay_score}). If it isn't visible, lower Min Decay Score / size filter or re-scan this view.</div>`)
+          : "";
+        const sizeTxt = p.sqft ? `${p.sqft.toLocaleString()} sq ft${p.sqft_source === "2023 LiDAR footprint" ? " (LiDAR footprint)" : ""}${p.ayb ? ` · ${p.ayb}` : ""}` : "Unknown";
+        const ppsfTxt = p.ppsf != null ? `$${p.ppsf}/sq ft (town $${p.town_median_ppsf})` : "N/A";
+        return `
+          ${reject}
+          <div class="row" style="justify-content:space-between;">
+            <h2>${esc(displayTitle(p))}</h2>
+            <span class="badge ${p.visibility_status}">${p.visibility_status}</span>
+          </div>
+          <div style="font-size:11px;color:var(--muted);">${esc(p.address)}, ${esc(p.town)} · (${p.lat}, ${p.lon})${p.name_source ? ` · name via ${esc(p.name_source)}` : ""}</div>
+          <div class="tags" style="margin-top:6px;">${tagsHtml(p)}</div>
+          <div class="meta-grid">
+            <div class="meta-item"><span>Decay Score</span><strong>${p.decay_score} / 100</strong></div>
+            <div class="meta-item"><span>Building</span><strong>${sizeTxt}</strong></div>
+            <div class="meta-item"><span>CAMA Condition</span><strong>${esc(p.condition || "N/A")}${p.condition_tier ? ` (${p.condition_tier.replace("_", " ").toLowerCase()})` : ""}</strong></div>
+            <div class="meta-item"><span>Bldg Value / sq ft</span><strong>${ppsfTxt}</strong></div>
+            <div class="meta-item"><span>Owner</span><strong>${esc((p.owner || "N/A").slice(0, 40))}</strong></div>
+            <div class="meta-item"><span>Assessor Use Code</span><strong>${esc(p.state_use || "N/A")}</strong></div>
+          </div>
+          <div class="label">Decay Signals</div>
+          <ul class="signal-list">${signalsHtml || "<li>No sub-signals recorded</li>"}</ul>
+          <div class="label">Visibility &amp; Obscurity Audit</div>
+          <ul class="signal-list">${visNotesHtml || "<li>Unlisted in local benchmark check</li>"}</ul>
+          <div class="recon-links">
+            <a href="${svUrl}" target="_blank" rel="noopener">Street View Check</a>
+            <a href="https://www.google.com/search?q=${obscurityQuery}" target="_blank" rel="noopener">Reddit/Forum Check</a>
+            <a href="https://www.google.com/search?q=${vgsiQuery}" target="_blank" rel="noopener">VGSI Tax Card</a>
+            <a href="${gmapsUrl}" target="_blank" rel="noopener">3D Google Maps</a>
+          </div>
+        `;
+      }
+
+      function selectCandidate(feat, fly) {
+        const p = feat.properties;
+        selectedId = p.id;
+        if (inspectLayer) { map.removeLayer(inspectLayer); inspectLayer = null; }
+        if (fly && p.lat && p.lon) {
+          map.flyTo([p.lat, p.lon], Math.max(map.getZoom(), 18), { duration: 0.6 });
+        }
+        const dos = document.getElementById("dossier");
+        dos.className = "open";
+        dos.innerHTML = dossierHtml(p, null);
+        renderCandidates();
+      }
+
+      async function fetchOverpassWithFallback(query) {
+        const mirrors = [
+          "https://overpass-api.de/api/interpreter",
+          "https://overpass.private.coffee/api/interpreter",
+          "https://overpass.kumi.systems/api/interpreter"
+        ];
+        for (const url of mirrors) {
+          try {
+            const ctrl = new AbortController();
+            const t = setTimeout(() => ctrl.abort(), 12000);
+            const r = await fetch(url, {
+              method: "POST",
+              // Without an explicit form content-type the body goes out as text/plain, which Overpass can reject (HTTP 406)
+              headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
+              body: "data=" + encodeURIComponent(query),
+              signal: ctrl.signal
+            });
+            clearTimeout(t);
+            if (r.ok) return await r.json();
+          } catch (_) {}
+        }
+        return null;
+      }
+
+      // Context shared between the last scan and click-to-inspect
+      const scanCtx = { deep: [], osmLifecycle: [], osmNamed: [], schools: [] };
+
+      // CT 2023 LiDAR-derived building footprints (CT GIS Office). Shape__Area is in sq ft.
+      const FOOTPRINT_URL = "https://services3.arcgis.com/3FL1kr7L4LvwA2Kb/arcgis/rest/services/CT_Buildings/FeatureServer/0/query";
+      async function footprintSqft(geom) {
+        const bb = geomBbox(geom);
+        if (!bb) return 0;
+        try {
+          const params = new URLSearchParams({
+            where: "1=1", geometry: `${bb[0]},${bb[1]},${bb[2]},${bb[3]}`, geometryType: "esriGeometryEnvelope",
+            inSR: "4326", spatialRel: "esriSpatialRelIntersects", outFields: "Shape__Area",
+            returnCentroid: "true", returnGeometry: "false", outSR: "4326", resultRecordCount: "2000", f: "json"
+          });
+          const r = await fetch(`${FOOTPRINT_URL}?${params.toString()}`);
+          if (!r.ok) return 0;
+          const d = await r.json();
+          return (d.features || [])
+            .filter(f => f.centroid && pointInGeom(f.centroid.x, f.centroid.y, geom))
+            .reduce((sum, f) => sum + (f.attributes.Shape__Area || 0), 0);
+        } catch (_) { return 0; }
+      }
+      async function mapLimit(items, limit, fn) {
+        let i = 0;
+        await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+          while (i < items.length) { const it = items[i++]; await fn(it); }
+        }));
+      }
+
+      // Active schools from the CT State Dept. of Education directory (data.ct.gov 9k2y-kqxn)
+      let schoolCache = null;
+      async function loadSchools() {
+        if (schoolCache) return schoolCache;
+        try {
+          const r = await fetch("https://data.ct.gov/resource/9k2y-kqxn.json?$select=name,address,town,organization_type,geocoded_column&$limit=5000");
+          if (r.ok) {
+            schoolCache = (await r.json())
+              // Real schools only (not district offices / state agency facilities like mental-health centers)
+              .filter(sc => /Schools$/i.test(sc.organization_type || ""))
+              .map(sc => ({
+              name: sc.name || "",
+              address: String(sc.address || "").toUpperCase(),
+              town: String(sc.town || "").toUpperCase(),
+              lat: sc.geocoded_column ? parseFloat(sc.geocoded_column.latitude) : null,
+              lon: sc.geocoded_column ? parseFloat(sc.geocoded_column.longitude) : null
+            }));
+          }
+        } catch (_) {}
+        return schoolCache || [];
+      }
+
+      async function loadDeepCache() {
+        if (deepCache) return deepCache;
+        try {
+          // ~36k rows; the old $limit=3000 silently dropped >90% of sites
+          const resp = await fetch("https://data.ct.gov/resource/xcxg-6jqp.json?$select=site_id_latitude,site_id_longitude,official_town,case_address,case_name,case_program,case_status,cleanup_stage&$where=site_id_latitude%20IS%20NOT%20NULL&$limit=50000");
+          if (resp.ok) {
+            deepCache = (await resp.json()).map(r => {
+              const norm = normalizeCtCoords(r.site_id_latitude, r.site_id_longitude);
+              if (!norm) return null;
+              return {
+                lat: norm[0], lon: norm[1], town: r.official_town || "CT",
+                address: r.case_address || "", name: r.case_name || r.case_program || "DEEP case",
+                program: r.case_program || "DEEP", status: r.case_status || "", stage: r.cleanup_stage || "",
+                isOpen: (r.case_status || "").toUpperCase() === "OPEN"
+              };
+            }).filter(Boolean);
+          }
+        } catch (err) {
+          console.warn("CT DEEP fetch warning:", err);
+        }
+        return deepCache || [];
+      }
+
+      async function loadOsm(s, w, n, e) {
+        const bb = `${s},${w},${n},${e}`;
+        const civic = "^(school|college|university|hospital|clinic|place_of_worship|prison|theatre|cinema|townhall|community_centre|fire_station|police|library|nightclub|sanatorium)$";
+        // Lifecycle-tagged structures (ways/relations only; nodes are mostly closed storefronts) + NAMED big structures for labels
+        const q = `[out:json][timeout:20];(` +
+          `wr[~"^(abandoned|disused)(:building|:man_made|:industrial)?$"~"."](${bb});` +
+          `wr[~"^(abandoned|disused):amenity$"~"${civic}"](${bb});` +
+          `nwr["building"~"^(ruins|abandoned|disused)$"](${bb});` +
+          `nwr["historic"="ruins"](${bb});` +
+          `wr["name"]["building"~"^(industrial|warehouse|factory|manufacture|school|hospital|church|commercial|retail|office|civic|public|train_station)$"](${bb});` +
+          `wr["name"]["landuse"~"^(industrial|brownfield|commercial|religious|education)$"](${bb});` +
+          `wr["name"]["amenity"~"${civic}"](${bb});` +
+          `wr["name"]["historic"](${bb});` +
+          `wr["name"]["man_made"="works"](${bb});` +
+          `);out center tags;`;
+        const oData = await fetchOverpassWithFallback(q);
+        const lifecycle = [], named = [];
+        ((oData && oData.elements) || []).forEach(el => {
+          const lat = el.lat || (el.center && el.center.lat);
+          const lon = el.lon || (el.center && el.center.lon);
+          if (!lat || !lon) return;
+          const tags = el.tags || {};
+          if (!tags.building && (tags.railway || tags.highway || tags.waterway || tags.power || tags.barrier ||
+              Object.keys(tags).some(k => /^(abandoned|disused):(railway|highway|power|pipeline)$/.test(k)))) return;
+          const isLifecycle = Object.keys(tags).some(k => /^(abandoned|disused)(:|$)/.test(k)) ||
+            /^(ruins|abandoned|disused)$/.test(tags.building || "") || tags.historic === "ruins" ||
+            /^(former|old) /i.test(tags.name || "");
+          const kind = tags["disused:amenity"] || tags["abandoned:amenity"] || tags.amenity || tags.building || tags.landuse || tags.historic || "structure";
+          const rec = { id: el.id, lat, lon, name: tags.name || tags["disused:name"] || tags["old_name"] || null, kind, tags };
+          if (isLifecycle) lifecycle.push(rec);
+          if (rec.name) named.push(rec);
+        });
+        // Prefer specific names (historic/industrial) over generic ones
+        named.sort((a, b) => (b.tags.historic ? 2 : 0) + (/industrial|works/.test(b.kind) ? 1 : 0) - ((a.tags.historic ? 2 : 0) + (/industrial|works/.test(a.kind) ? 1 : 0)));
+        return { lifecycle, named };
+      }
+
+      async function runLiveViewportScan() {
+        const b = map.getBounds();
+        const s = b.getSouth(), w = b.getWest(), n = b.getNorth(), e = b.getEast();
+        const discovered = buildBenchmarkFeatures();
+        allFeatures = discovered.slice();
+        renderCandidates();
+        hudStatus.textContent = "Scanning CT CAMA parcels + CT DEEP + OpenStreetMap...";
+
+        const zoomOk = map.getZoom() >= 13;
+        const [deepAll, osm, camaFeats, schools, zeroFeatsRaw] = await Promise.all([
+          loadDeepCache(),
+          loadOsm(s, w, n, e),
+          zoomOk
+            ? camaFetchAll({
+                // Size pre-filter server-side (>= 5k sq ft, or unknown area on >= 1 acre) kills the house-lot noise
+                where: "Appraised_Building > 0 AND (Living_Area >= 5000 OR Effective_Area >= 5000 OR ((Living_Area IS NULL OR Living_Area = 0) AND Land_Acres >= 1))",
+                geometry: `${w},${s},${e},${n}`,
+                geometryType: "esriGeometryEnvelope",
+                inSR: "4326",
+                spatialRel: "esriSpatialRelIntersects",
+                outFields: "*",
+                returnGeometry: "true",
+                outSR: "4326",
+                f: "geojson"
+              }, 12000)
+            : Promise.resolve([]),
+          loadSchools(),
+          zoomOk
+            ? camaFetchAll({
+                // "Written-off" parcels: an assessor building record exists (year built / area) but the value is ~$0 or the
+                // area is a stub. The main query skips these; LiDAR footprints decide if a big structure is really there.
+                where: "(Appraised_Building IS NULL OR Appraised_Building < 25000 OR (Living_Area > 0 AND Living_Area < 5000)) AND Land_Acres >= 1 AND (AYB > 0 OR Living_Area > 0)",
+                geometry: `${w},${s},${e},${n}`,
+                geometryType: "esriGeometryEnvelope",
+                inSR: "4326",
+                spatialRel: "esriSpatialRelIntersects",
+                outFields: "*",
+                returnGeometry: "true",
+                outSR: "4326",
+                f: "geojson"
+              }, 4000)
+            : Promise.resolve([])
+        ]);
+        scanCtx.schools = schools;
+
+        // Footprint check for non-residential written-off parcels (largest lots first, capped to keep scans fast)
+        const seenIds = new Set(camaFeats.map(f => f.id ?? getCI(f.properties, "OBJECTID")));
+        const zeroFeats = zeroFeatsRaw
+          .filter(f => !seenIds.has(f.id ?? getCI(f.properties, "OBJECTID")))
+          .filter(f => !/^(residential|apartments)$/.test(classifyUse(getCI(f.properties, "State_Use_Description", "State_Use")).key))
+          .sort((a, b) => (parseFloat(getCI(b.properties, "Land_Acres")) || 0) - (parseFloat(getCI(a.properties, "Land_Acres")) || 0))
+          .slice(0, 80);
+        if (zeroFeats.length) {
+          hudStatus.textContent = `Checking 2023 LiDAR footprints on ${zeroFeats.length} written-off parcels...`;
+          await mapLimit(zeroFeats, 6, async f => { f.properties.__footprint_sqft = await footprintSqft(f.geometry); });
+          camaFeats.push(...zeroFeats.filter(f => f.properties.__footprint_sqft >= 5000));
+        }
+
+        const deepInView = deepAll.filter(d => d.lat >= s - 0.002 && d.lat <= n + 0.002 && d.lon >= w - 0.002 && d.lon <= e + 0.002);
+        scanCtx.deep = deepInView;
+        scanCtx.osmLifecycle = osm.lifecycle;
+        scanCtx.osmNamed = osm.named;
+
+        hudStatus.textContent = `Calibrating ${camaFeats.length} parcels against town value medians...`;
+        await ensureTownStats(camaFeats.map(f => String(getCI(f.properties, "Town_Name", "Town") || "").toUpperCase()));
+
+        const parcelGeoms = [];
+        camaFeats.forEach(feat => {
+          const res = scoreParcel(feat.properties || {}, feat.geometry, { ...scanCtx, minSqft: 0 });
+          if (!res.keep) return;
+          parcelGeoms.push(feat.geometry);
+          discovered.push({ type: "Feature", geometry: feat.geometry, properties: res.properties });
+        });
+
+        // OSM lifecycle structures that are not inside an already-listed parcel
+        osm.lifecycle.forEach(o => {
+          if (parcelGeoms.some(g => pointInGeom(o.lon, o.lat, g))) return;
+          const matchedBm = KNOWN_CT_BENCHMARKS.find(bm => haversineM(o.lat, o.lon, bm.lat, bm.lon) <= bm.radius_m);
+          discovered.push({
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [o.lon, o.lat] },
+            properties: {
+              id: `OSM-${o.id}`,
+              kind: "osm",
+              name: o.name, name_source: o.name ? "OpenStreetMap" : null,
+              town: o.tags["addr:city"] || "CT",
+              address: o.tags["addr:street"] ? `${o.tags["addr:housenumber"] || ""} ${o.tags["addr:street"]}`.trim() : `OSM #${o.id}`,
+              owner: o.tags.operator || "Unknown",
+              state_use: o.kind,
+              type_label: titleCase(String(o.kind).replace(/_/g, " ")),
+              tags: [titleCase(String(o.kind).replace(/_/g, " ")), "OSM: abandoned"],
+              condition: "OSM Tagged Disused/Ruins",
+              sots_status: "Run ct_harvester.py for SOTS",
+              decay_score: 60,
+              visibility_status: matchedBm ? "KNOWN" : "LOW_MENTION",
+              visibility_notes: matchedBm ? [matchedBm.note] : ["Tagged abandoned/disused on OpenStreetMap"],
+              signals: ["OpenStreetMap lifecycle tag (abandoned / disused / ruins)"],
+              lat: Number(o.lat.toFixed(6)),
+              lon: Number(o.lon.toFixed(6))
+            }
+          });
+        });
+
+        // Raw DEEP pins: hidden by default (most are gas-station tank cases), toggle to show
+        deepInView.forEach((d, idx) => {
+          discovered.push({
+            type: "Feature",
+            geometry: { type: "Point", coordinates: [d.lon, d.lat] },
+            properties: {
+              id: `DEEP-${idx}-${d.lat.toFixed(5)}`,
+              kind: "deep",
+              name: cleanDeepName(d.name),
+              name_source: "CT DEEP case name",
+              town: d.town, address: d.address || d.name, owner: d.name,
+              state_use: d.program, type_label: "CT DEEP cleanup case",
+              tags: [d.program, d.isOpen ? "Open case" : "Closed case"],
+              condition: d.stage || d.status || "Listed",
+              decay_score: 0,
+              visibility_status: "UNLISTED",
+              visibility_notes: ["Raw CT DEEP geocoded point (address-based; may sit on the street, not the building)"],
+              signals: [`CT DEEP ${d.status || "Listed"} case (${d.program})`],
+              lat: Number(d.lat.toFixed(6)), lon: Number(d.lon.toFixed(6))
+            }
+          });
+        });
+
+        allFeatures = discovered;
+        const nParcels = discovered.filter(f => f.properties.kind === "parcel").length;
+        hudStatus.textContent = zoomOk
+          ? `Scored ${camaFeats.length} large parcels → ${nParcels} with decay evidence. Click any building to inspect why it is / isn't listed.`
+          : "Zoom in to level 13+ to scan parcels (showing benchmarks + OSM only).";
+        renderCandidates();
+      }
+
+      // Click anywhere on the map -> inspect that parcel and explain why it is or isn't listed
+      async function inspectParcelAt(latlng) {
+        const dos = document.getElementById("dossier");
+        dos.className = "open";
+        dos.innerHTML = `<div class="status-bar">Looking up parcel at ${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)}...</div>`;
+        const feats = await camaFetchAll({
+          where: "1=1",
+          geometry: `${latlng.lng},${latlng.lat}`,
+          geometryType: "esriGeometryPoint",
+          inSR: "4326",
+          spatialRel: "esriSpatialRelIntersects",
+          outFields: "*",
+          returnGeometry: "true",
+          outSR: "4326",
+          f: "geojson"
+        }, 2000);
+        if (!feats.length) {
+          dos.innerHTML = `<div class="reject"><strong>No CAMA parcel found here</strong> (road, river, or a town missing from the state parcel layer).</div>`;
+          return;
+        }
+        // Stacked condo parcels: take the one with the biggest building
+        feats.sort((a, b) => (parseFloat(getCI(b.properties, "Appraised_Building")) || 0) - (parseFloat(getCI(a.properties, "Appraised_Building")) || 0));
+        const feat = feats[0];
+        const pr = feat.properties || {};
+        await ensureTownStats([String(getCI(pr, "Town_Name", "Town") || "").toUpperCase()]);
+        if (!deepCache) { scanCtx.deep = await loadDeepCache(); }
+        if (!scanCtx.schools.length) scanCtx.schools = await loadSchools();
+        const bldgVal = parseFloat(getCI(pr, "Appraised_Building")) || 0;
+        const laVal = parseFloat(getCI(pr, "Living_Area")) || parseFloat(getCI(pr, "Effective_Area")) || 0;
+        if (bldgVal < 25000 || laVal < 5000) pr.__footprint_sqft = await footprintSqft(feat.geometry);
+        const ctx = { ...scanCtx, deep: scanCtx.deep.length ? scanCtx.deep : (deepCache || []), minSqft };
+        const res = scoreParcel(pr, feat.geometry, ctx);
+        const reasons = res.reasons.slice();
+        if (!(bldgVal > 0) && !(pr.__footprint_sqft >= 5000)) reasons.unshift("No building value on record and no large LiDAR footprint (vacant land or demolished)");
+        if (res.keep && res.properties.decay_score < minScore) reasons.push(`Decay score ${res.properties.decay_score} is below the Min Decay Score slider (${minScore})`);
+        if (inspectLayer) map.removeLayer(inspectLayer);
+        inspectLayer = L.geoJSON(feat, { style: { color: "#f43f5e", weight: 2.5, dashArray: "6 4", fillOpacity: 0.08 } }).addTo(map);
+        selectedId = null;
+        dos.innerHTML = dossierHtml(res.properties, reasons);
+      }
+      map.on("click", e => inspectParcelAt(e.latlng));
+
+      // Wire UI Controls
+      document.getElementById("btn-live-scan").onclick = runLiveViewportScan;
+
+      document.getElementById("corridor-select").onchange = e => {
+        const [lat, lon, z] = e.target.value.split(",").map(Number);
+        map.flyTo([lat, lon], z, { duration: 0.7 });
+      };
+
+      document.getElementById("base-select").onchange = e => {
+        map.removeLayer(activeBase);
+        const key = e.target.value;
+        if (key === "dark") {
+          if (map.hasLayer(satelliteSafetyBase)) map.removeLayer(satelliteSafetyBase);
+        } else if (!map.hasLayer(satelliteSafetyBase)) {
+          satelliteSafetyBase.addTo(map);
+        }
+        activeBase = baseLayers[key];
+        activeBase.addTo(map);
+        if (activeOverlay) activeOverlay.bringToFront();
+      };
+
+      document.getElementById("overlay-select").onchange = e => {
+        if (activeOverlay) map.removeLayer(activeOverlay);
+        const val = e.target.value;
+        if (val === "none") {
+          activeOverlay = null;
+        } else {
+          activeOverlay = overlayLayers[val];
+          activeOverlay.setOpacity(Number(document.getElementById("opacity-slider").value) / 100);
+          activeOverlay.addTo(map);
+        }
+      };
+
+      document.getElementById("opacity-slider").oninput = e => {
+        const pct = Number(e.target.value);
+        document.getElementById("opacity-val").textContent = `${pct}%`;
+        if (activeOverlay) activeOverlay.setOpacity(pct / 100);
+      };
+
+      document.getElementById("score-slider").oninput = e => {
+        minScore = Number(e.target.value);
+        document.getElementById("min-score-val").textContent = `${minScore}+`;
+        renderCandidates();
+      };
+
+      document.getElementById("size-select").onchange = e => {
+        minSqft = Number(e.target.value);
+        renderCandidates();
+      };
+
+      document.getElementById("deep-toggle").onchange = e => {
+        showRawDeep = e.target.checked;
+        renderCandidates();
+      };
+
+      document.querySelectorAll("#vis-filters .pill").forEach(btn => {
+        btn.onclick = () => {
+          document.querySelectorAll("#vis-filters .pill").forEach(b => b.classList.remove("active"));
+          btn.classList.add("active");
+          visFilter = btn.dataset.vis;
+          renderCandidates();
+        };
+      });
+
+      // Drag-and-drop GeoJSON loader
+      window.addEventListener("dragover", e => e.preventDefault());
+      window.addEventListener("drop", e => {
+        e.preventDefault();
+        const file = e.dataTransfer.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = ev => {
+          try {
+            const gj = JSON.parse(ev.target.result);
+            allFeatures = gj.features || [];
+            hudStatus.textContent = `Loaded ${allFeatures.length} full-pipeline parcels from ${file.name}`;
+            renderCandidates();
+          } catch (_) {
+            alert("Invalid GeoJSON file.");
+          }
+        };
+        reader.readAsText(file);
+      });
+
+      // Boot data: load local Python bundle -> or fetch candidates.geojson on localhost -> or run live scan
+      if (window.CT_GHOSTSCOUT_DATA && window.CT_GHOSTSCOUT_DATA.features) {
+        allFeatures = window.CT_GHOSTSCOUT_DATA.features;
+        hudStatus.textContent = `Loaded ${allFeatures.length} scored CT parcels from candidates_data.js`;
+        renderCandidates();
+      } else if (location.protocol.startsWith("http")) {
+        fetch("./candidates.geojson")
+          .then(r => (r.ok ? r.json() : Promise.reject()))
+          .then(gj => {
+            allFeatures = gj.features || [];
+            hudStatus.textContent = `Loaded ${allFeatures.length} scored CT parcels from candidates.geojson`;
+            renderCandidates();
+          })
+          .catch(() => runLiveViewportScan());
+      } else {
+        runLiveViewportScan();
+      }
+    }
+
+    loadLeafletSequential(0);
+  </script>
+</body>
+</html>
