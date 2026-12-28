@@ -95,6 +95,7 @@
       border: 1px solid var(--border); padding: 6px 8px; border-radius: 6px; font-size: 11px; font-weight: 600;
     }
     .recon-links a:hover { border-color: var(--accent); background: #16283a; }
+    .recon-links a.wide { grid-column: 1 / -1; color: #fcd34d; }
 
     #map-wrap { position: relative; height: 100vh; width: 100%; min-width: 0; min-height: 0; }
     #map { position: absolute; inset: 0; height: 100%; width: 100%; background: #0d1520; }
@@ -981,6 +982,7 @@
         const gmapsUrl = `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}`;
         const obscurityQuery = encodeURIComponent(`"${p.name || p.address}" "${p.town}" ("abandoned" OR "urbex" OR site:reddit.com OR site:urbexology.com)`);
         const vgsiQuery = encodeURIComponent(`site:gis.vgsi.com "${p.town}" "${p.address}"`);
+        const openQuery = encodeURIComponent(`is ${p.name ? `"${p.name}" ` : ""}${p.address}, ${p.town} CT still open or permanently closed`);
         const signalsHtml = (p.signals || []).map(s => `<li>${esc(s)}</li>`).join("");
         const visNotesHtml = (p.visibility_notes || []).map(n => `<li>${esc(n)}</li>`).join("");
         const reject = rejectReasons
@@ -1016,6 +1018,7 @@
             <a href="https://www.google.com/search?q=${obscurityQuery}" target="_blank" rel="noopener">Reddit/Forum Check</a>
             <a href="https://www.google.com/search?q=${vgsiQuery}" target="_blank" rel="noopener">VGSI Tax Card</a>
             <a href="${gmapsUrl}" target="_blank" rel="noopener">3D Google Maps</a>
+            <a class="wide" href="https://www.google.com/search?q=${openQuery}" target="_blank" rel="noopener">Still open? (Google check)</a>
           </div>
         `;
       }
@@ -1152,6 +1155,130 @@
         return deepCache || [];
       }
 
+      // ---------- "Is it still operating?" checks (free, no API key) ----------
+      // These only LOWER a score (never hide a spot outright), and the penalty is halved when there is strong
+      // abandonment evidence, so real bandos with a stale listing or a tiny corner tenant aren't lost.
+      async function loadOsmActive(s, w, n, e) {
+        const bb = `${s},${w},${n},${e}`;
+        const am = "^(restaurant|cafe|fast_food|bar|pub|bank|pharmacy|clinic|doctors|dentist|fuel|car_wash|car_rental|kindergarten|childcare|social_facility|post_office|marketplace|veterinary|gym|nightclub|cinema|theatre)$";
+        const q = `[out:json][timeout:20];(nwr["shop"]["name"](${bb});nwr["office"]["name"](${bb});nwr["craft"]["name"](${bb});nwr["amenity"~"${am}"]["name"](${bb});nwr["leisure"="fitness_centre"]["name"](${bb}););out center tags;`;
+        const d = await fetchOverpassWithFallback(q);
+        return ((d && d.elements) || []).map(el => {
+          const tags = el.tags || {};
+          if (Object.keys(tags).some(k => /^(abandoned|disused|was|demolished|removed)(:|$)/.test(k))) return null;
+          const lat = el.lat || (el.center && el.center.lat), lon = el.lon || (el.center && el.center.lon);
+          if (!lat || !lon) return null;
+          return { lat, lon, name: tags.name, kind: tags.shop || tags.office || tags.craft || tags.amenity || tags.leisure };
+        }).filter(Boolean);
+      }
+
+      // CT Secretary of the State business registry (data.ct.gov n7gp-d28j): who is registered AT this street address
+      const SHELL_NAME_RE = /REALTY|PROPERT|HOLDING|INVEST|ASSOC|MANAGEMENT|DEVELOPMENT|CAPITAL|TRUST|\bLAND\b|REAL ESTATE|PARTNERS|LEASING|ACQUISITION|VENTURES|EQUIT|CONDO|HOMEOWNERS|OWNERS|LANDLORD|^\d/;
+      const STREET_SUFFIX_RE = /\s+(ST|STREET|AV|AVE|AVENUE|RD|ROAD|DR|DRIVE|BLVD|BOULEVARD|PL|PLACE|LN|LANE|CT|COURT|TPKE|TPK|TURNPIKE|HWY|HIGHWAY|PKWY|PARKWAY|TER|TERRACE|SQ|SQUARE|WAY|CIR|CIRCLE|EXT|REAR|NA)$/;
+      function addrPrefix(address) {
+        const a = String(address || "").toUpperCase().replace(/#.*$/, "").replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
+        const m = a.match(/^(\d+)[A-Z]?(?:-\d+[A-Z]?)?\s+(.+)$/);
+        if (!m) return null;
+        let street = m[2];
+        for (let i = 0; i < 2; i++) street = street.replace(STREET_SUFFIX_RE, "").trim();
+        street = street.replace(/^E\b/, "EAST").replace(/^W\b/, "WEST").replace(/^N\b/, "NORTH").replace(/^S\b/, "SOUTH");
+        return street.length >= 3 ? `${m[1]} ${street}` : null;
+      }
+      const sotsCache = new Map();  // "TOWN|123 MAIN" -> [entities]
+      async function loadSotsForParcels(feats) {
+        const need = new Set();
+        feats.forEach(f => {
+          const p = f.properties, pre = addrPrefix(p.address);
+          f.__sotsKeys = [];
+          if (!pre) return;
+          const town = String(p.town || "").toUpperCase();
+          const variants = [pre];
+          const ab = pre.replace(/^(\d+) (EAST|WEST|NORTH|SOUTH)\b/, (m0, num, dir) => `${num} ${dir[0]}`);
+          if (ab !== pre) variants.push(ab);
+          variants.forEach(v => { const k = `${town}|${v}`; f.__sotsKeys.push(k); if (!sotsCache.has(k)) need.add(k); });
+        });
+        const keys = [...need];
+        keys.forEach(k => sotsCache.set(k, []));
+        const chunks = [];
+        for (let i = 0; i < keys.length; i += 20) chunks.push(keys.slice(i, i + 20));
+        await mapLimit(chunks, 3, async chunk => {
+          const where = chunk.map(k => {
+            const [t, pre] = k.split("|");
+            return `(upper(billingstreet) like '${pre.replace(/'/g, "''")}%' AND upper(billingcity)='${t.replace(/'/g, "''")}')`;
+          }).join(" OR ");
+          const params = new URLSearchParams({
+            $select: "name,status,sub_status,billingstreet,billingcity,dissolution_date,date_registration",
+            $where: where, $limit: "5000"
+          });
+          try {
+            const r = await fetch(`https://data.ct.gov/resource/n7gp-d28j.json?${params.toString()}`);
+            if (!r.ok) return;
+            (await r.json()).forEach(ent => {
+              const st = String(ent.billingstreet || "").toUpperCase().replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
+              const city = String(ent.billingcity || "").toUpperCase().trim();
+              chunk.forEach(k => {
+                const [t, pre] = k.split("|");
+                if (city === t && new RegExp(`^${pre.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(st)) sotsCache.get(k).push(ent);
+              });
+            });
+          } catch (_) {}
+        });
+        feats.forEach(f => {
+          const seen = new Set();
+          f.__sots = [];
+          (f.__sotsKeys || []).forEach(k => (sotsCache.get(k) || []).forEach(ent => {
+            if (!seen.has(ent.name)) { seen.add(ent.name); f.__sots.push(ent); }
+          }));
+        });
+      }
+
+      function applyOccupancy(f, osmActive) {
+        const p = f.properties;
+        if (p.__occ || p.kind !== "parcel") return;
+        p.__occ = true;
+        const tags = p.tags || (p.tags = []);
+        const ownerCore = String(p.owner || "").toUpperCase().replace(/\b(LLC|L L C|INC|CORP|CORPORATION|CO|LTD|LP|THE)\b|[^A-Z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+        const streetWord = ((addrPrefix(p.address) || "").split(" ")[1]) || "";
+        const ents = f.__sots || [];
+        const operating = ents.filter(ent => {
+          const nm = String(ent.name || "").toUpperCase();
+          return /^active$/i.test(ent.status || "") && !/delinq/i.test(ent.sub_status || "") &&
+            !SHELL_NAME_RE.test(nm) &&
+            !(ownerCore.length > 4 && nm.includes(ownerCore)) &&       // the landlord itself stays active even if the building is empty
+            !(streetWord.length > 3 && nm.includes(streetWord));         // "952 South Main LLC"-style address shells
+        });
+        const dead = ents.filter(ent => /dissolv|forfeit|revok|cancel|withdr|inactive/i.test(ent.status || ""));
+        const bb = geomBbox(f.geometry);
+        const pois = (osmActive || []).filter(o => inPaddedBbox(o.lat, o.lon, bb, 0.00005) && pointInGeom(o.lon, o.lat, f.geometry));
+        const strong = p.visibility_status === "KNOWN" ||
+          tags.some(t => /Written off|OSM: abandoned|Closed school/.test(t)) ||
+          (tags.includes("Near-zero bldg value") && tags.some(t => /Very poor/.test(t)));
+
+        let pen = 0;
+        const notes = [];
+        if (operating.length) {
+          pen += operating.length >= 2 ? 18 : 12;
+          notes.push(`${operating.length} active business${operating.length > 1 ? "es" : ""} registered at this address (CT SOTS): ${operating.slice(0, 3).map(x => titleCase(x.name)).join(", ")}${operating.length > 3 ? "…" : ""}`);
+        }
+        if (pois.length) {
+          pen += pois.length >= 2 ? 10 : 6;
+          notes.push(`${pois.length} open business${pois.length > 1 ? "es" : ""} mapped on the lot (OpenStreetMap): ${pois.slice(0, 3).map(x => `${x.name} (${String(x.kind).replace(/_/g, " ")})`).join(", ")}${pois.length > 3 ? "…" : ""}`);
+        }
+        pen = Math.min(pen, 24);
+        if (strong) pen = Math.round(pen / 2);
+        if (pen) {
+          p.decay_score = Math.max(0, p.decay_score - pen);
+          tags.push("Likely operating?");
+          notes.forEach((nt, i) => p.signals.push(`${nt}${i === notes.length - 1 ? ` (−${pen}${strong ? ", halved because of strong abandonment evidence" : ""})` : ""}`));
+          p.operating_names = [...operating.map(x => x.name), ...pois.map(x => x.name)].slice(0, 6);
+        } else if (ents.length && dead.length && !ents.some(ent => /^active$/i.test(ent.status || "") && !SHELL_NAME_RE.test(String(ent.name || "").toUpperCase()))) {
+          const last = dead.map(ent => ({ ent, yr: parseInt(String(ent.dissolution_date || "").slice(0, 4), 10) || 0 })).sort((a, b) => b.yr - a.yr)[0];
+          p.decay_score = Math.min(100, p.decay_score + 6);
+          tags.push("Businesses dissolved");
+          p.signals.push(`Every business registered at this address is dissolved/forfeited — last: ${titleCase(last.ent.name)}${last.yr ? ` (${last.yr})` : ""} (+6)`);
+        }
+      }
+
       async function loadOsm(s, w, n, e) {
         const bb = `${s},${w},${n},${e}`;
         const civic = "^(school|college|university|hospital|clinic|place_of_worship|prison|theatre|cinema|townhall|community_centre|fire_station|police|library|nightclub|sanatorium)$";
@@ -1198,6 +1325,7 @@
         hudStatus.textContent = "Scanning CT CAMA parcels + CT DEEP + OpenStreetMap...";
 
         const zoomOk = map.getZoom() >= 13;
+        const osmActivePromise = loadOsmActive(s, w, n, e);
         const [deepAll, osm, camaFeats, schools, zeroFeatsRaw] = await Promise.all([
           loadDeepCache(),
           loadOsm(s, w, n, e),
@@ -1284,8 +1412,17 @@
             }
           });
         }
+        // Operating-business check (CT business registry + OSM shops/offices on the lot): lowers scores, never hides
+        const located = toLocate.filter(f => !f.properties.__drop);
+        if (located.length) {
+          hudStatus.textContent = `Checking CT business registry for ${located.length} spots...`;
+          await loadSotsForParcels(located);
+        }
+        const osmActive = await osmActivePromise;
+        scanCtx.osmActive = osmActive;
         keptParcels.forEach(f => {
           if (f.properties.__drop) return;
+          applyOccupancy(f, osmActive);
           parcelGeoms.push(f.geometry);
           discovered.push(f);
         });
@@ -1387,6 +1524,9 @@
         if (fpi.ok && fpi.bboxCount > 0 && fpi.total < 2500) reasons.push(`2023 LiDAR shows almost no building on this lot (${Math.round(fpi.total).toLocaleString()} sq ft of footprints) — likely demolished or never a large structure`);
         if (fpi.ok && fpi.total >= 2500) res.properties.signals.push(`2023 LiDAR building footprints on lot: ${Math.round(fpi.total).toLocaleString()} sq ft`);
         if (!(bldgVal > 0) && !(pr.__footprint_sqft >= 5000)) reasons.unshift("No building value on record and no large LiDAR footprint (vacant land or demolished)");
+        const occFeat = { type: "Feature", geometry: feat.geometry, properties: res.properties };
+        await loadSotsForParcels([occFeat]);
+        applyOccupancy(occFeat, scanCtx.osmActive || []);
         if (res.keep && res.properties.decay_score < minScore) reasons.push(`Decay score ${res.properties.decay_score} is below the Min Decay Score slider (${minScore})`);
         if (inspectLayer) map.removeLayer(inspectLayer);
         inspectLayer = L.geoJSON(feat, { style: { color: "#f43f5e", weight: 2.5, dashArray: "6 4", fillOpacity: 0.08 } }).addTo(map);
