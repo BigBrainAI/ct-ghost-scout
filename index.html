@@ -721,7 +721,7 @@
         // usually condo or pad-site splits where the building is billed on another account; tanks at plants aren't buildings)
         const aybEarly = parseInt(getCI(pr, "AYB", "Year_Built"), 10) || 0;
         const condEarly = conditionTier(normCond(getCI(pr, "Condition", "Bldg_Condition"))) || ((townStatsCache[townKey] || {}).condTier || {})[normCond(getCI(pr, "Condition", "Bldg_Condition"))];
-        const writtenOff = fp >= 5000 && (bldg < 25000 || (sqftRaw > 0 && sqftRaw < fp * 0.25)) &&
+        const writtenOff = fp >= 5000 && (bldg < 25000 || (sqftRaw > 0 && sqftRaw < fp * 0.25 && bldg < 100000)) &&
           classifyUse(useDesc).key !== "utility" && ((aybEarly > 1700 && aybEarly <= 1975) || condEarly === "POOR" || condEarly === "VERY_POOR");
         const useFootprint = fp >= 5000 && (writtenOff || fp > sqftRaw);
         const sqft = useFootprint ? Math.round(fp) : (sqftRaw > 0 ? Math.round(sqftRaw) : null);
@@ -1442,18 +1442,26 @@
         camaFeats.forEach(feat => {
           const res = scoreParcel(feat.properties || {}, feat.geometry, { ...scanCtx, minSqft: 0 });
           if (!res.keep) return;
-          keptParcels.push({ type: "Feature", geometry: feat.geometry, properties: res.properties });
+          keptParcels.push({ type: "Feature", geometry: feat.geometry, properties: res.properties, __raw: feat.properties || {} });
         });
 
         // Put each pin ON the largest real building (2023 LiDAR footprint) instead of the middle of the lot,
         // and drop lots where LiDAR sees no meaningful structure anymore (demolished since the assessor's record).
         keptParcels.sort((a, b) => b.properties.decay_score - a.properties.decay_score);
-        const toLocate = keptParcels.slice(0, 150);
+        const toLocate = keptParcels.slice(0, 200);
         if (toLocate.length) {
           hudStatus.textContent = `Placing ${toLocate.length} pins on actual buildings (2023 LiDAR)...`;
           await mapLimit(toLocate, 6, async f => {
             const info = await footprintInfo(f.geometry);
             if (!info.ok) return;
+            // Re-score with the real LiDAR building area so the map agrees with click-to-inspect
+            // (e.g. a mill whose tax card says 6,834 sq ft but LiDAR shows 57,000 sq ft must pass the size filter)
+            if (f.__raw && f.__raw.__footprint_sqft == null) {
+              attachFootprint(f.__raw, info);
+              const res2 = scoreParcel(f.__raw, f.geometry, { ...scanCtx, minSqft: 0 });
+              if (!res2.keep) { f.properties.__drop = true; return; }
+              f.properties = res2.properties;
+            }
             const p = f.properties;
             if (info.bboxCount > 0 && info.total < 2500) {
               p.__drop = true;
@@ -1575,7 +1583,7 @@
         if (!scanCtx.schools.length) scanCtx.schools = await loadSchools();
         const bldgVal = parseFloat(getCI(pr, "Appraised_Building")) || 0;
         const laVal = parseFloat(getCI(pr, "Living_Area")) || parseFloat(getCI(pr, "Effective_Area")) || 0;
-        if (bldgVal < 25000 || laVal < 5000 || isGovCampus(pr)) attachFootprint(pr, await footprintInfo(feat.geometry));
+        attachFootprint(pr, await footprintInfo(feat.geometry));
         const ctx = { ...scanCtx, deep: scanCtx.deep.length ? scanCtx.deep : (deepCache || []), minSqft };
         const res = scoreParcel(pr, feat.geometry, ctx);
         const reasons = res.reasons.slice();
