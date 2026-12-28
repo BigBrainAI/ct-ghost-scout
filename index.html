@@ -610,7 +610,7 @@
         { key: "office", label: "Office Building", re: /OFFICE|OFF BLDG|PROF BLDG|BANK/, weight: 3 },
         { key: "retail", label: "Commercial Building", re: /STORE|SHOP|RETAIL|COMM|MIXED|NBHD|AUTO|GARAGE|REST/, weight: 3 },
         { key: "apartments", label: "Apartment Building", re: /APT|APART/, weight: -6 },
-        { key: "residential", label: "House", re: /FAM|RESID|CONDO|DWELL|SINGLE|TWO F|THREE F/, weight: -20 }
+        { key: "residential", label: "House", re: /FAM|RESID|CONDO|DWELL|SINGLE|TWO F|THREE F|MOBILE|TRAILER|MH PARK|MANUF HOME/, weight: -20 }
       ];
       function classifyUse(desc) {
         const u = String(desc || "").toUpperCase();
@@ -618,6 +618,12 @@
         return { key: "other", label: "Commercial Building", weight: 2 };
       }
       const GOV_OWNER_RE = /\b(CITY OF|TOWN OF|STATE OF|HOUSING AUTH|REDEVELOPMENT|BOARD OF EDUCATION|UNITED STATES)\b|\b(TOWN|CITY) OF$|\bTOWN OF\b/;
+      function isGovCampus(pr) {
+        const ac = parseFloat(getCI(pr, "Land_Acres")) || 0;
+        const own = String(getCI(pr, "Owner", "Owner_Name")).toUpperCase();
+        const ud = String(getCI(pr, "State_Use_Description", "State_Use")).toUpperCase();
+        return ac >= 5 && GOV_OWNER_RE.test(own) && !NONSITE_USE_RE.test(ud) && !NONSITE_OWNER_RE.test(own);
+      }
       // Lots that are not "buildings you could explore": parks, cemeteries, rail, parking decks, tank farms, water/sewer.
       // (LiDAR footprints on these are bleachers, mausoleums, tanks; parking decks are legitimately cheap per sq ft.)
       const NONSITE_USE_RE = /CEMET|REC FACIL|RECREAT|PARK GAR|PARKING|PKG GAR|\bGOLF|STADIUM|ATHLET|\bZOO\b|MARINA|BEACH|\bTANKS?\b|RAILROAD|\bRAIL\b|\bR\.?R\.? ?(ROW|YARD)|RIGHT.OF.WAY|OPEN SPACE|FOREST|\bFARM|AGRIC|PUB WTR|WATER CO|RESERVOIR|SEWER|WWTP|TREATMENT PL|LANDFILL|CELL TOWER|(^|\s)PARKS?(\s+MDL|\s+M\d|\s*$)|MUN PARK/;
@@ -789,6 +795,15 @@
 
         // Closed public schools: assessors keep them at "Average" and full value forever, so the only tell is that
         // no active school in the CT State Dept. of Education directory sits on (or is addressed to) the parcel.
+        // Multi-building government campuses: big LiDAR buildings that aren't on the (first) assessor card are
+        // frequently the shuttered ones (Fairfield Hills, state hospital / training-school campuses).
+        const fpBigCount = Number(pr.__fp_big_count) || 0;
+        if (gov && !writtenOff && fp >= 30000 && fpBigCount >= 2 && sqftRaw < fp * 0.3 && use.key !== "residential" && use.key !== "utility") {
+          sc += 25; decay = true;
+          sigs.push(`Government-owned campus: 2023 LiDAR shows ${fpBigCount} large buildings (${Math.round(fp).toLocaleString()} sq ft) but the assessor record describes only ${Math.round(sqftRaw).toLocaleString()} sq ft — the other buildings aren't on the tax record (often vacant) (+25)`);
+          tags.push("Unrecorded buildings");
+        }
+
         // Only district/municipally owned buildings (charter operators often lease or list a different address).
         if (use.key === "school" && (gov || /SCHOOL DIST|REGIONAL SCHOOL|BOARD OF ED/.test(owner.toUpperCase())) && (sqft || 0) >= 15000 && ctx.schools && ctx.schools.length) {
           const active = ctx.schools.find(sch =>
@@ -808,6 +823,11 @@
         if (!decay) reasons.push(`No decay evidence: condition "${condRaw || "blank"}" isn't poor and building value ${ppsf != null ? `($${ppsf.toFixed(0)}/sq ft)` : ""} is normal for ${titleCase(town)} (median $${townMed.toFixed(0)})`);
         if (use.key === "residential" && tier !== "VERY_POOR") reasons.push("Ordinary house");
         if (ctx.minSqft && sqft != null && sqft < ctx.minSqft) reasons.push(`Building smaller than the ${ctx.minSqft.toLocaleString()} sq ft size filter (${sqft.toLocaleString()} sq ft)`);
+        // Many small boxes and no real building = mobile-home park / house cluster (often mis-coded as industrial)
+        const fpCount = Number(pr.__fp_count) || 0, fpLargest = Number(pr.__fp_largest) || 0;
+        if (fpCount >= 8 && fpLargest > 0 && fpLargest < 2500) {
+          reasons.push(`Cluster of ${fpCount} small structures (largest ${Math.round(fpLargest).toLocaleString()} sq ft) — looks like a mobile-home park or houses, not one big building`);
+        }
 
         // Name: OSM name inside parcel > benchmark > DEEP case name > long-time brand-name owner
         const center = interiorPoint(geom) || geomCentroid(geom);
@@ -1091,6 +1111,11 @@
                 ok: true,
                 bboxCount: feats.length,  // 0 => no LiDAR coverage info here at all; don't treat as "demolished"
                 total: inside.reduce((s, f) => s + (f.attributes.Shape__Area || 0), 0),
+                // Only buildings >= 2,500 sq ft count as "real" structures. A trailer park is 50 x 1,000 sq ft
+                // boxes = 50k sq ft total, but no single building worth exploring.
+                bigTotal: inside.filter(f => (f.attributes.Shape__Area || 0) >= 2500).reduce((s, f) => s + (f.attributes.Shape__Area || 0), 0),
+                count: inside.length,
+                bigCount: inside.filter(f => (f.attributes.Shape__Area || 0) >= 2500).length,
                 largest: largest ? { lat: largest.centroid.y, lon: largest.centroid.x, area: largest.attributes.Shape__Area || 0 } : null
               };
             }
@@ -1101,7 +1126,28 @@
       }
       async function footprintSqft(geom) {
         const info = await footprintInfo(geom);
-        return info.ok ? info.total : 0;
+        return info.ok ? info.bigTotal : 0;
+      }
+      // Copy LiDAR footprint stats onto raw CAMA properties so scoreParcel can use them
+      function attachFootprint(pr, info) {
+        if (!info || !info.ok) return;
+        pr.__footprint_sqft = info.bigTotal;
+        pr.__fp_count = info.count;
+        pr.__fp_big_count = info.bigCount;
+        pr.__fp_largest = info.largest ? info.largest.area : 0;
+      }
+      // The single building footprint under a clicked point (for building-level inspect on multi-building lots)
+      async function footprintAtPoint(latlng) {
+        try {
+          const params = new URLSearchParams({
+            where: "1=1", geometry: `${latlng.lng},${latlng.lat}`, geometryType: "esriGeometryPoint", inSR: "4326",
+            spatialRel: "esriSpatialRelIntersects", outFields: "Shape__Area", returnGeometry: "true", outSR: "4326", f: "geojson"
+          });
+          const r = await fetch(`${FOOTPRINT_URL}?${params.toString()}`);
+          if (!r.ok) return null;
+          const d = await r.json();
+          return (d.features || [])[0] || null;
+        } catch (_) { return null; }
       }
       async function mapLimit(items, limit, fn) {
         let i = 0;
@@ -1251,7 +1297,7 @@
         const bb = geomBbox(f.geometry);
         const pois = (osmActive || []).filter(o => inPaddedBbox(o.lat, o.lon, bb, 0.00005) && pointInGeom(o.lon, o.lat, f.geometry));
         const strong = p.visibility_status === "KNOWN" ||
-          tags.some(t => /Written off|OSM: abandoned|Closed school/.test(t)) ||
+          tags.some(t => /Written off|OSM: abandoned|Closed school|Unrecorded buildings/.test(t)) ||
           (tags.includes("Near-zero bldg value") && tags.some(t => /Very poor/.test(t)));
 
         let pen = 0;
@@ -1371,8 +1417,16 @@
           .slice(0, 80);
         if (zeroFeats.length) {
           hudStatus.textContent = `Checking 2023 LiDAR footprints on ${zeroFeats.length} written-off parcels...`;
-          await mapLimit(zeroFeats, 6, async f => { f.properties.__footprint_sqft = await footprintSqft(f.geometry); });
+          await mapLimit(zeroFeats, 6, async f => attachFootprint(f.properties, await footprintInfo(f.geometry)));
           camaFeats.push(...zeroFeats.filter(f => f.properties.__footprint_sqft >= 5000));
+        }
+
+        // Government-owned campuses (state hospitals, training schools, Fairfield Hills...): the parcel layer only
+        // carries the FIRST building card, so check LiDAR for big buildings that aren't on the record.
+        const campusFeats = camaFeats.filter(f => f.properties.__footprint_sqft == null && isGovCampus(f.properties)).slice(0, 40);
+        if (campusFeats.length) {
+          hudStatus.textContent = `Checking ${campusFeats.length} government campuses for unrecorded buildings...`;
+          await mapLimit(campusFeats, 6, async f => attachFootprint(f.properties, await footprintInfo(f.geometry)));
         }
 
         const deepInView = deepAll.filter(d => d.lat >= s - 0.002 && d.lat <= n + 0.002 && d.lon >= w - 0.002 && d.lon <= e + 0.002);
@@ -1402,6 +1456,11 @@
             if (!info.ok) return;
             const p = f.properties;
             if (info.bboxCount > 0 && info.total < 2500) {
+              p.__drop = true;
+              return;
+            }
+            // Mobile-home park / house cluster: lots of small boxes, nothing big
+            if (info.count >= 8 && info.largest && info.largest.area < 2500) {
               p.__drop = true;
               return;
             }
@@ -1516,20 +1575,36 @@
         if (!scanCtx.schools.length) scanCtx.schools = await loadSchools();
         const bldgVal = parseFloat(getCI(pr, "Appraised_Building")) || 0;
         const laVal = parseFloat(getCI(pr, "Living_Area")) || parseFloat(getCI(pr, "Effective_Area")) || 0;
-        if (bldgVal < 25000 || laVal < 5000) pr.__footprint_sqft = await footprintSqft(feat.geometry);
+        if (bldgVal < 25000 || laVal < 5000 || isGovCampus(pr)) attachFootprint(pr, await footprintInfo(feat.geometry));
         const ctx = { ...scanCtx, deep: scanCtx.deep.length ? scanCtx.deep : (deepCache || []), minSqft };
         const res = scoreParcel(pr, feat.geometry, ctx);
         const reasons = res.reasons.slice();
         const fpi = await footprintInfo(feat.geometry);
         if (fpi.ok && fpi.bboxCount > 0 && fpi.total < 2500) reasons.push(`2023 LiDAR shows almost no building on this lot (${Math.round(fpi.total).toLocaleString()} sq ft of footprints) — likely demolished or never a large structure`);
-        if (fpi.ok && fpi.total >= 2500) res.properties.signals.push(`2023 LiDAR building footprints on lot: ${Math.round(fpi.total).toLocaleString()} sq ft`);
+        if (fpi.ok && fpi.count >= 8 && fpi.largest && fpi.largest.area < 2500 && !reasons.some(r => r.startsWith("Cluster"))) reasons.push(`Cluster of ${fpi.count} small structures (largest ${Math.round(fpi.largest.area).toLocaleString()} sq ft) — looks like a mobile-home park or houses`);
+        if (fpi.ok && fpi.total >= 2500) res.properties.signals.push(`2023 LiDAR building footprints on lot: ${fpi.count} buildings, ${Math.round(fpi.total).toLocaleString()} sq ft total`);
+
+        // Building-level view: which footprint did the user actually click, and is it described by the tax record?
+        const clicked = await footprintAtPoint(latlng);
+        if (clicked) {
+          const area = Math.round(clicked.properties.Shape__Area || 0);
+          const recorded = Math.round(laVal);
+          let note = `You clicked one building: ${area.toLocaleString()} sq ft footprint (outlined in orange).`;
+          if (fpi.ok && fpi.bigCount >= 2) {
+            note += ` This lot has ${fpi.bigCount} large buildings; the state parcel data only describes the assessor's first building card (${recorded.toLocaleString()} sq ft, built ${getCI(pr, "AYB") || "?"}, condition "${getCI(pr, "Condition") || "?"}"), so the score reflects that building — not necessarily this one.`;
+          }
+          res.properties.signals.unshift(note);
+        }
         if (!(bldgVal > 0) && !(pr.__footprint_sqft >= 5000)) reasons.unshift("No building value on record and no large LiDAR footprint (vacant land or demolished)");
         const occFeat = { type: "Feature", geometry: feat.geometry, properties: res.properties };
         await loadSotsForParcels([occFeat]);
         applyOccupancy(occFeat, scanCtx.osmActive || []);
         if (res.keep && res.properties.decay_score < minScore) reasons.push(`Decay score ${res.properties.decay_score} is below the Min Decay Score slider (${minScore})`);
         if (inspectLayer) map.removeLayer(inspectLayer);
-        inspectLayer = L.geoJSON(feat, { style: { color: "#f43f5e", weight: 2.5, dashArray: "6 4", fillOpacity: 0.08 } }).addTo(map);
+        inspectLayer = L.layerGroup([
+          L.geoJSON(feat, { style: { color: "#f43f5e", weight: 2.5, dashArray: "6 4", fillOpacity: 0.08 } }),
+          ...(clicked ? [L.geoJSON(clicked, { style: { color: "#f59e0b", weight: 3, fillOpacity: 0.25 } })] : [])
+        ]).addTo(map);
         selectedId = null;
         dos.innerHTML = dossierHtml(res.properties, reasons);
       }
